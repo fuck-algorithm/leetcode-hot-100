@@ -5,7 +5,7 @@ import { ellipsoidDistance, fieldNormal, sculptSurface, smoothUnion, SculptField
 /** Fully volumetric, bilaterally sculpted creature. All detail is authored geometry. */
 export interface ChineseDragonModel {
   root: THREE.Group;
-  update: (seconds: number) => void;
+  update: (seconds: number, gaze?: { x: number; y: number }) => void;
   dispose: () => void;
 }
 type Point = [number, number, number];
@@ -200,6 +200,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   // Recessed eyes on BOTH sides, with radial iris fibres and a wet corneal surface.
   const eyes: THREE.Group[] = [];
   const eyelids: THREE.Mesh[] = [];
+  const gazeGroups: THREE.Group[] = [];
   for (const s of [-1, 1]) {
     const eye = new THREE.Group();
     eye.name = s < 0 ? 'eye' : 'eye-far';
@@ -209,8 +210,12 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     head.add(eye);
     eyes.push(eye);
     ellipsoid('eye-globe', [0, 0, 0], [0.225, 0.195, 0.18], eyeWhite, eye);
-    ellipsoid('eye-iris', [0, 0, 0.152], [0.137, 0.137, 0.035], iris, eye);
-    ellipsoid('vertical-pupil', [0, 0, 0.185], [0.018, 0.119, 0.01], pupil, eye);
+    const gazeGroup = new THREE.Group();
+    gazeGroup.name = 'iris-tracking';
+    eye.add(gazeGroup);
+    gazeGroups.push(gazeGroup);
+    ellipsoid('eye-iris', [0, 0, 0.152], [0.137, 0.137, 0.035], iris, gazeGroup);
+    ellipsoid('vertical-pupil', [0, 0, 0.185], [0.018, 0.119, 0.01], pupil, gazeGroup);
     const fibreGeo = new THREE.BufferGeometry();
     const fibres: number[] = [];
     for (let i = 0; i < 70; i++) {
@@ -220,7 +225,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     fibreGeo.setAttribute('position', new THREE.Float32BufferAttribute(fibres, 3));
     const fibreMat = new THREE.LineBasicMaterial({ color: '#62451c', transparent: true, opacity: 0.65 });
     materials.push(fibreMat);
-    eye.add(new THREE.LineSegments(fibreGeo, fibreMat));
+    gazeGroup.add(new THREE.LineSegments(fibreGeo, fibreMat));
     ellipsoid('corneal-shell', [0, 0, 0.142], [0.15, 0.148, 0.068], cornea, eye).castShadow = false;
     const lid = ellipsoid('nictitating-eyelid', [0, 0.22, 0.09], [0.235, 0.02, 0.13], skin, eye);
     eyelids.push(lid);
@@ -394,10 +399,14 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   }
 
   let disposed = false;
-  const update = (seconds: number) => {
+  const update = (seconds: number, gaze = { x: 0, y: 0 }) => {
     if (disposed) return;
-    head.rotation.y = Math.sin(seconds * 0.37) * 0.045;
-    head.rotation.x = Math.sin(seconds * 0.9) * 0.013;
+    head.rotation.y = options.includeNeck === false ? 0 : Math.sin(seconds * 0.37) * 0.045;
+    head.rotation.x = options.includeNeck === false ? 0 : Math.sin(seconds * 0.9) * 0.013;
+    gazeGroups.forEach(group => {
+      group.position.x = THREE.MathUtils.clamp(gaze.x, -0.045, 0.045);
+      group.position.y = THREE.MathUtils.clamp(gaze.y, -0.035, 0.035);
+    });
     jaw.rotation.x = 0.075 + Math.sin(seconds * 1.35) * 0.025;
     const blink = seconds % 6.8;
     const closure = blink > 5.9 && blink < 6.12 ? Math.sin((blink - 5.9) / 0.22 * Math.PI) : 0;

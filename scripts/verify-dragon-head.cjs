@@ -21,14 +21,38 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     });
     await page.evaluateOnNewDocument(() => {
       window.__dragonDraws = 0;
+      window.__dragonPixels = { hash: 0, nonzero: 0 };
+      let queued = false;
       for (const type of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
         if (!type) continue;
         for (const name of ['drawElements', 'drawElementsInstanced']) {
           const original = type.prototype[name];
           if (!original) continue;
           type.prototype[name] = function (...args) {
-            if (this.canvas.closest('.whole-dragon-3d')) window.__dragonDraws++;
-            return original.apply(this, args);
+            const result = original.apply(this, args);
+            if (this.canvas.closest('.whole-dragon-3d')) {
+              window.__dragonDraws++;
+              if (!queued) {
+                queued = true;
+                const gl = this;
+                // Microtasks execute after the entire synchronous renderer.render,
+                // before the browser discards the non-preserved drawing buffer.
+                queueMicrotask(() => {
+                  queued = false;
+                  if (gl.isContextLost()) return;
+                  const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
+                  const pixels = new Uint8Array(w * h * 4);
+                  gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+                  let hash = 2166136261, nonzero = 0;
+                  for (let i = 0; i < pixels.length; i += 4) {
+                    hash = Math.imul(hash ^ pixels[i], 16777619);
+                    if (pixels[i + 3]) nonzero++;
+                  }
+                  window.__dragonPixels = { hash, nonzero };
+                });
+              }
+            }
+            return result;
           };
         }
       }
@@ -54,14 +78,14 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
       assert(info.scales > 8000, 'Whole body contains thousands of geometric scales');
     };
 
-    // Static body and tail: on-demand redraw only. UI remains interactive above it.
+    // Visible body swims as well as the head; hidden/reduced-motion must stop it.
     await centerLocal(50);
     await wait(700);
     await assertViewportCanvas();
     await page.screenshot({ path: path.join(output, 'tail.png') });
     const stable = await drawCount();
     await wait(350);
-    assert.equal(await drawCount(), stable, 'Body-only view must not continuously redraw');
+    assert((await drawCount()) > stable, 'Visible tail/body must animate even with head offscreen');
     const claws = await page.$eval('.whole-dragon-3d', el => JSON.parse(el.dataset.claws));
     assert.equal(claws.length, 4, 'Four actual modeled legs');
     for (let i = 0; i < claws.length; i++) {
@@ -79,6 +103,12 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     await centerLocal(claws[0].y + 400);
     await wait(400);
     await page.screenshot({ path: path.join(output, 'body.png') });
+    const bodyFirst = await page.evaluate(() => window.__dragonPixels);
+    await wait(900);
+    const bodySecond = await page.evaluate(() => window.__dragonPixels);
+    assert(bodyFirst.nonzero > 1000 && bodySecond.nonzero > 1000, 'Read actual nonempty WebGL output');
+    assert.notEqual(bodyFirst.hash, bodySecond.hash, 'Body-only WebGL pixels change, independent of animated DOM badges');
+
 
     await centerHead();
     await wait(1000);
@@ -87,6 +117,20 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     await wait(500);
     assert(!first.equals(await headShot()), 'Head and whiskers must animate');
     await page.screenshot({ path: path.join(output, 'desktop.png') });
+    // No drag: mouse tracking must respond correctly on BOTH axes.
+    const attention = () => page.$eval('.whole-dragon-3d', el => JSON.parse(el.dataset.attention));
+    await page.mouse.move(1150, 220);
+    await wait(1600);
+    const right = await attention();
+    await page.screenshot({ path: path.join(output, 'tracking-right.png') });
+    await page.mouse.move(120, 700);
+    await wait(1800);
+    const left = await attention();
+    await page.screenshot({ path: path.join(output, 'tracking-left.png') });
+    assert(right.yaw > left.yaw + 0.3, 'Head follows pointer horizontally without dragging');
+    assert(right.eyeX > left.eyeX + 0.04, 'Eyes independently track pointer horizontally');
+    assert(right.pitch < left.pitch, 'Head follows pointer vertically');
+    assert(right.eyeY > left.eyeY, 'Pupils track the vertical target');
     const hit = await page.$('.whole-dragon-head-hit');
     const rect = await hit.boundingBox();
     await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
@@ -129,11 +173,20 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
     await wait(300);
     assert((await drawCount()) > staticCount, 'Motion resumes when preference changes');
-    await centerLocal(100);
-    await wait(500);
+    await centerLocal(claws[0].y);
+    await wait(700);
     const away = await drawCount();
     await wait(400);
-    assert.equal(await drawCount(), away, 'Head animation pauses away from the head');
+    assert((await drawCount()) > away, 'Body keeps swimming when the head is out of view');
+    const backgroundTab = await browser.newPage();
+    await backgroundTab.bringToFront();
+    await wait(700);
+    assert(await page.evaluate(() => document.hidden), 'Background page is actually hidden');
+    const hiddenDraws = await drawCount();
+    await wait(400);
+    assert.equal(await drawCount(), hiddenDraws, 'Hidden tab must stop body/head rendering');
+    await backgroundTab.close();
+    await page.bringToFront();
 
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
     await wait(800);
@@ -177,7 +230,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     assert.equal(await fallbackPage.$eval('.whole-dragon-fallback', el => getComputedStyle(el).visibility), 'visible');
     assert.equal(await fallbackPage.$$eval('.whole-dragon-3d canvas', els => els.length), 0);
     assert.deepEqual(errors, [], 'No uncaught page or SVG/Three.js errors');
-    console.log('PASS: unified 3D head/body/tail/four claws, one viewport canvas, UI hit-testing, desktop/mobile, animation, reduced motion, context recovery, SVG fallback.');
+    console.log('PASS: unified 3D head/body/tail/four claws, one viewport canvas, UI hit-testing, mouse/eye tracking, body swimming, sculpted claws, desktop/mobile, reduced motion, context recovery, SVG fallback.');
     console.log(`Screenshots: ${output}`);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { createDragonLimb, createWholeDragonModel, sweptDragonBody } from './wholeDragonModel';
 import { dragonPalette } from './dragonPalette';
+import { bodyDisplacement } from './dragonMotion';
+import { animateDragonClaw } from './dragonClawModel';
 
 it('sweeps a real round cylinder with outward normals and taper', () => {
   const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -100, 0), new THREE.Vector3(20, -200, 0)]);
@@ -23,6 +25,21 @@ it('models a full limb with four articulated toes and hooked volumetric talons',
   expect(limb.getObjectByName('upper-arm')).toBeDefined();
   expect(limb.getObjectByName('forearm')).toBeDefined();
   expect(limb.getObjectByName('palm')).toBeDefined();
+  const sculpt = limb.getObjectByName('fused-limb-sculpt') as THREE.Mesh;
+  expect(sculpt.geometry.getAttribute('position').count).toBeGreaterThan(3000);
+  expect((limb.getObjectByName('claw-imbricated-scutes') as THREE.InstancedMesh).count).toBeGreaterThan(50);
+  const digits = limb.userData.digits as THREE.Group[];
+  expect(digits).toHaveLength(4);
+  expect(digits[3].rotation.z).toBeLessThan(-1); // opposed thumb, not four parallel fingers
+  expect(limb.getObjectByName('digital-pad')).toBeDefined();
+  expect(limb.getObjectByName('joint-fold')).toBeDefined();
+  const rest = digits.map(digit => digit.rotation.z);
+  animateDragonClaw(limb, 2, 0);
+  expect(digits[0].rotation.z).not.toBe(rest[0]);
+  const posed = digits.map(digit => digit.rotation.z);
+  animateDragonClaw(limb, 10, 0);
+  animateDragonClaw(limb, 2, 0);
+  expect(digits.map(digit => digit.rotation.z)).toEqual(posed);
   for (let i = 0; i < 4; i++) {
     const talon = limb.getObjectByName(`curved-talon-${i}`) as THREE.Mesh;
     expect(limb.getObjectByName(`toe-${i}`)).toBeDefined();
@@ -49,12 +66,16 @@ it('shares a single continuous tail/body/neck and a stable head socket with four
   expect(model.curve.getPointAt(1).distanceTo(model.attachment)).toBeLessThan(0.001);
   expect(model.radiusAt(0)).toBeLessThan(model.radiusAt(0.5));
   for (const yaw of [-0.8, 0.62, 1.4]) {
-    model.update(1.3, yaw);
+    model.update(1.3, yaw, -0.2);
     model.root.updateMatrixWorld(true);
     const socket = new THREE.Vector3(0, 1.18, -0.44);
     model.head.root.localToWorld(socket);
-    expect(socket.distanceTo(model.attachment)).toBeLessThan(0.001);
+    expect(socket.distanceTo(model.attachment.clone().add(bodyDisplacement(model.attachment.y, 1.3, model.nodeYs)))).toBeLessThan(0.001);
   }
+  const eye = model.head.root.getObjectByName('iris-tracking')!;
+  model.update(2, -0.7, -0.2, { x: -0.04, y: 0.03 });
+  expect(eye.position.x).toBe(-0.04);
+  expect(eye.position.y).toBe(0.03);
   const body = model.root.getObjectByName('continuous-tail-body-neck') as THREE.Mesh;
   const dispose = jest.spyOn(body.geometry, 'dispose');
   model.dispose();

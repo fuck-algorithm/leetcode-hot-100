@@ -2,6 +2,9 @@ import * as THREE from 'three';
 import { createChineseDragonModel, scaleGeometry, taperedTube } from './chineseDragonModel';
 import { dragonPalette } from './dragonPalette';
 import { samplePathPoints } from './spine';
+import { createDragonLimb, animateDragonClaw } from './dragonClawModel';
+import { bodyDisplacement, installBodyMotion } from './dragonMotion';
+export { createDragonLimb } from './dragonClawModel';
 
 export interface WholeDragonLayout {
   width: number;
@@ -35,56 +38,12 @@ export function sweptDragonBody(curve: THREE.CatmullRomCurve3, radiusAt: (t: num
   return geometry;
 }
 
-/** Sculpted limb with elbow, wrist, four jointed toes and curved dark talons. */
-export function createDragonLimb(completed: boolean) {
-  const palette = dragonPalette(completed);
-  const group = new THREE.Group();
-  group.name = 'anatomical-3d-claw';
-  const skin = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.46, metalness: 0.24 });
-  const gold = new THREE.MeshStandardMaterial({ color: palette.highlight, roughness: 0.4, metalness: 0.25 });
-  const nail = new THREE.MeshStandardMaterial({ color: palette.claw, roughness: 0.3, metalness: 0.15 });
-  const sphere = new THREE.SphereGeometry(1, 16, 12);
-  const ellipsoid = (name: string, p: number[], size: number[]) => {
-    const obj = new THREE.Mesh(sphere, skin);
-    obj.name = name;
-    obj.position.set(p[0], p[1], p[2]);
-    obj.scale.set(size[0], size[1], size[2]);
-    group.add(obj);
-  };
-  const strand = (name: string, points: [number, number, number][], radius: number, mat: THREE.Material) => {
-    const obj = new THREE.Mesh(taperedTube(points, radius, 24, 10), mat);
-    obj.name = name;
-    group.add(obj);
-  };
-  ellipsoid('shoulder-muscle', [0, 0, 0], [11, 14, 10]);
-  strand('upper-arm', [[0, 0, 0], [14, -7, 5], [22, -19, 9], [20, -24, 12]], 10, skin);
-  ellipsoid('elbow', [21, -21, 10], [7, 8, 7]);
-  strand('forearm', [[21, -21, 10], [29, -28, 14], [39, -25, 16], [45, -25, 16]], 8, skin);
-  ellipsoid('palm', [42, -27, 15], [12, 10, 7]);
-  for (let i = 0; i < 4; i++) {
-    const y = -18 - i * 6;
-    const dx = i === 0 ? 9 : 18 - Math.abs(i - 2) * 2;
-    const z = 15 + i * 0.5;
-    strand(`toe-${i}`, [[44, y, z], [48 + dx * 0.45, y - 1, z + 3], [49 + dx, y - 7, z + 4], [49 + dx, y - 13, z + 2]], 4.1, skin);
-    strand(`curved-talon-${i}`, [[49 + dx, y - 11, z + 3], [54 + dx, y - 15, z + 5], [53 + dx, y - 21, z + 3], [48 + dx, y - 23, z]], 3, nail);
-    // Each phalanx is plated, not just four featureless cylinders.
-    for (let j = 0; j < 3; j++) {
-      strand('toe-plate', [[46 + j * 5, y + 1 - j, z + 3], [48 + j * 5, y - j, z + 5], [50 + j * 5, y - 1 - j, z + 3]], 0.9, gold);
-    }
-  }
-  for (let i = 0; i < 4; i++) {
-    strand('arm-plate', [[24 + i * 4, -23 - i, 17], [28 + i * 4, -26 - i, 21], [30 + i * 4, -29 - i, 17]], 1.3, gold);
-  }
-  group.traverse(obj => { if (obj instanceof THREE.Mesh) { obj.castShadow = true; obj.receiveShadow = true; } });
-  return group;
-}
-
 export function createWholeDragonModel(layout: WholeDragonLayout, completed: boolean) {
   const root = new THREE.Group();
   root.name = 'whole-volumetric-dragon';
   const palette = dragonPalette(completed);
-  const skin = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.48, metalness: 0.26 });
-  const scaleMaterial = new THREE.MeshStandardMaterial({ color: palette.scales, roughness: 0.43, metalness: 0.28, side: THREE.DoubleSide });
+  const skin = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.48, metalness: 0.16 });
+  const scaleMaterial = new THREE.MeshStandardMaterial({ color: palette.scales, roughness: 0.43, metalness: 0.18, side: THREE.DoubleSide });
   const belly = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.5, metalness: 0.12 });
   const finMat = new THREE.MeshStandardMaterial({ color: palette.fin, roughness: 0.56, metalness: 0.12, side: THREE.DoubleSide });
   const points: THREE.Vector3[] = [];
@@ -119,7 +78,8 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const tailFade = Math.min(1, 0.025 + t * length / tailLength);
     const base = 10 + 8 * Math.pow(t, 0.75);
     const neck = Math.max(0, (t - neckT) / (1 - neckT));
-    return tailFade * (base + neck * neck * (headScale * 0.56 - base));
+    const muscle = 1 + 0.026 * Math.sin(t * length / 57) * Math.sin(Math.PI * t);
+    return tailFade * (base + neck * neck * (headScale * 0.56 - base)) * muscle;
   };
   const bodyGeometry = sweptDragonBody(curve, radiusAt, Math.min(2200, Math.ceil(length / 4)));
   const body = new THREE.Mesh(bodyGeometry, skin);
@@ -149,15 +109,21 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       dummy.scale.set(Math.max(0.08, r * 0.29), 5.2, 1.6);
       dummy.updateMatrix();
       scales.setMatrixAt(i * 12 + j, dummy.matrix);
+      const tint = new THREE.Color(palette.scales).lerp(new THREE.Color(palette.highlight), 0.1 + 0.12 * Math.sin(i * 0.71 + j * 1.33));
+      // Material white avoids multiplying the pigment twice.
+      scales.setColorAt(i * 12 + j, tint);
     }
     // Broad ventral plates wrap round a lower front quadrant of the cylinder.
-    const normal = side.clone().multiplyScalar(-0.72).addScaledVector(posZ, 0.7).normalize();
+    const normal = side.clone().multiplyScalar(-0.4).addScaledVector(posZ, 0.9165).normalize();
     dummy.position.copy(p).addScaledVector(normal, r * 0.98);
-    dummy.quaternion.setFromUnitVectors(posZ, normal);
-    dummy.scale.set(r * 0.43, 2.4, 1.1);
+    const plateX = new THREE.Vector3().crossVectors(tangent, normal).normalize();
+    const plateY = new THREE.Vector3().crossVectors(normal, plateX).normalize();
+    dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(plateX, plateY, normal));
+    dummy.scale.set(r * 0.4, 2.7, 0.7);
     dummy.updateMatrix();
     plates.setMatrixAt(i, dummy.matrix);
   }
+  scaleMaterial.color.set('#ffffff');
   scales.receiveShadow = true;
   root.add(scales, plates);
   // A continuous ribbed dorsal sail, made of actual thickness-bearing geometry.
@@ -225,21 +191,43 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     root.add(leg);
     legs.push(leg);
   }
+  const nodeYs = nodePositions.map(node => node.y);
+  // Include the final ascension waypoint so UI-adjacent deformation is pinned too.
+  nodeYs.push(end.y);
+  const headObjects = new Set<THREE.Object3D>();
+  head.root.traverse(obj => headObjects.add(obj));
+  const motionMaterials = new Set<THREE.MeshStandardMaterial>();
+  root.traverse(obj => {
+    if (headObjects.has(obj) || !(obj instanceof THREE.Mesh)) return;
+    const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
+    materials.forEach(mat => { if (mat instanceof THREE.MeshStandardMaterial) motionMaterials.add(mat); });
+    obj.frustumCulled = false; // Rest bounds do not include the 5px swimming envelope.
+  });
+  const updateUniforms = Array.from(motionMaterials).map(mat => installBodyMotion(mat, nodeYs));
+  const movedAttachment = new THREE.Vector3();
+  const pivot = new THREE.Vector3(0, 1.18, -0.44).multiplyScalar(headScale);
+  const rotation = new THREE.Euler();
+  const quaternion = new THREE.Quaternion();
+  const rotatedPivot = new THREE.Vector3();
   let disposed = false;
   return {
-    root, curve, radiusAt, head, legs, attachment,
-    update: (time: number, yaw = 0.62) => {
-      head.update(time);
-      // Rotate around the attached neck axis, never pull the head out of its socket.
-      const pivot = new THREE.Vector3(0, 1.18, -0.44).multiplyScalar(headScale);
-      head.root.rotation.y = yaw;
-      head.root.position.copy(attachment).sub(pivot.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw));
+    root, curve, radiusAt, head, legs, attachment, nodeYs,
+    update: (time: number, yaw = 0.42, pitch = 0, gaze = { x: 0, y: 0 }, headVisible = true) => {
+      if (disposed) return;
+      updateUniforms.forEach(update => update(time));
+      legs.forEach((leg, i) => animateDragonClaw(leg, time, i * 0.9));
+      if (headVisible) head.update(time, gaze);
+      // Body, head socket and limb shoulders share the same world-space wave.
+      movedAttachment.copy(attachment).add(bodyDisplacement(attachment.y, time, nodeYs));
+      rotation.set(pitch, yaw, 0, 'YXZ');
+      quaternion.setFromEuler(rotation);
+      head.root.quaternion.copy(quaternion);
+      rotatedPivot.copy(pivot).applyQuaternion(quaternion);
+      head.root.position.copy(movedAttachment).sub(rotatedPivot);
     },
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      const headObjects = new Set<THREE.Object3D>();
-      head.root.traverse(obj => headObjects.add(obj));
       head.dispose();
       const geometries = new Set<THREE.BufferGeometry>();
       const materials = new Set<THREE.Material>();

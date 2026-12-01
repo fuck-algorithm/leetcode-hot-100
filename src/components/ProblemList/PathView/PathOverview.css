@@ -121,19 +121,19 @@
 
 /* 背鳍：暗一点的暖金，边缘用半透明，让相邻鳍片互相叠透 */
 .dragon-fin {
-  fill: #d59f22;
-  opacity: 0.9;
+  fill: #efbe3c;
+  opacity: 0.95;
   stroke: #8b5d08;
-  stroke-width: 0.6;
-  stroke-opacity: 0.5;
+  stroke-width: 0.8;
+  stroke-opacity: 0.55;
   stroke-linejoin: round;
 }
 /* 鳍脊受光：沿鳍的外缘一道窄亮边 */
 .dragon-fin-edge {
   fill: none;
-  stroke: #ffd98a;
-  stroke-width: 0.8;
-  opacity: 0.45;
+  stroke: #fff0b8;
+  stroke-width: 1.3;
+  opacity: 0.72;
   stroke-linecap: round;
 }
 

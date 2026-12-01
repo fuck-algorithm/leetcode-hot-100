@@ -14,6 +14,7 @@ export function createDragonLimb(completed: boolean) {
   const skin = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.56, metalness: 0.12 });
   const scute = new THREE.MeshStandardMaterial({ color: palette.scales, roughness: 0.47, metalness: 0.17, side: THREE.DoubleSide });
   scute.color.lerp(new THREE.Color(palette.skin), 0.3);
+  const cuff = new THREE.MeshStandardMaterial({ color: palette.flank, roughness: 0.55, metalness: 0.1 });
   const padMat = new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.83, metalness: 0 });
   const horn = new THREE.MeshStandardMaterial({ color: '#503427', roughness: 0.3, metalness: 0.08 });
   const tipMat = new THREE.MeshStandardMaterial({ color: '#d8b87b', roughness: 0.35, metalness: 0.08 });
@@ -128,27 +129,35 @@ export function createDragonLimb(completed: boolean) {
   plating.name = 'claw-imbricated-scutes';
   transforms.forEach((matrix, i) => plating.setMatrixAt(i, matrix));
   root.add(plating);
+  strand('wrist-pigment-fold', [[31, -32, 10], [35, -27, 13], [38, -23, 12]], 0.9, cuff);
+  strand('wrist-pigment-fold', [[34, -33, 10], [38, -28, 14], [41, -23, 13]], 0.65, cuff);
   digits.forEach((digit, i) => {
-    const plates = new THREE.InstancedMesh(shield, scute, 10);
-    plates.name = 'digital-scutes';
+    const matrices: THREE.Matrix4[] = [];
     for (let row = 0; row < 5; row++) for (let col = 0; col < 2; col++) {
       const x = 2 + row * digitSpecs[i].length / 5;
       const y = -row * 0.95 + (col ? 1.6 : -1.6);
-      let z = 9;
-      for (let step = 0; step < 35; step++) {
+      let z = 9, hit = false;
+      for (let step = 0; step < 55; step++) {
         const distance = digitFields[i](x, y, z);
-        if (distance < 0.01) break;
+        if (distance < 0.01) { hit = true; break; }
         z -= Math.max(0.02, distance * 0.7);
+        if (z < -5) break;
       }
+      if (!hit) continue; // Missing the toe surface must not leave a floating plate.
       const p = new THREE.Vector3(x, y, z);
-      dummy.position.copy(p);
-      dummy.quaternion.setFromUnitVectors(zAxis, fieldNormal(digitFields[i], p));
+      const normal = fieldNormal(digitFields[i], p);
+      dummy.position.copy(p).addScaledVector(normal, 0.015);
+      dummy.quaternion.setFromUnitVectors(zAxis, normal);
       dummy.rotateZ(-Math.PI / 2);
-      dummy.scale.set(1.8, 2.5, 0.8);
-      dummy.updateMatrix(); plates.setMatrixAt(row * 2 + col, dummy.matrix);
+      dummy.scale.set(1.65, 2.3, 0.65);
+      dummy.updateMatrix(); matrices.push(dummy.matrix.clone());
     }
+    const plates = new THREE.InstancedMesh(shield, scute, matrices.length);
+    plates.name = 'digital-scutes';
+    matrices.forEach((matrix, index) => plates.setMatrixAt(index, matrix));
     digit.add(plates);
   });
+  root.userData.digitFields = digitFields;
   root.userData.digits = digits;
   root.userData.digitRest = digits.map(d => d.rotation.z);
   root.traverse(obj => { if (obj instanceof THREE.Mesh) { obj.castShadow = true; obj.receiveShadow = true; } });

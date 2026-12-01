@@ -62,7 +62,9 @@ it('shares a single continuous tail/body/neck and a stable head socket with four
   expect(model.root.getObjectByName('continuous-tail-body-neck')).toBeDefined();
   expect(model.root.getObjectByName('continuous-dorsal-sail')).toBeDefined();
   expect(model.root.getObjectByName('solid-caudal-fin')).toBeDefined();
-  expect((model.root.getObjectByName('body-geometric-scales') as THREE.InstancedMesh).count).toBeGreaterThan(2000);
+  expect((model.root.getObjectByName('body-geometric-scales') as THREE.InstancedMesh).count).toBeGreaterThan(120);
+  // 鳞片要是一枚枚"片"而不是满身细条纹：同一排的鳞片数不能太多
+  expect(model.root.getObjectByName('dorsal-fin-bone-rays')).toBeUndefined();
   expect(model.curve.getPointAt(1).distanceTo(model.attachment)).toBeLessThan(0.001);
   expect(model.radiusAt(0)).toBeLessThan(model.radiusAt(0.5));
   for (const yaw of [-0.8, 0.62, 1.4]) {

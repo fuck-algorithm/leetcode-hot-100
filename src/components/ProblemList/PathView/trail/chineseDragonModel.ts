@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { dragonPalette } from './dragonPalette';
+import { dragonPalette, dragonScalePigment } from './dragonPalette';
 import { ellipsoidDistance, fieldNormal, sculptSurface, smoothUnion, SculptField } from './dragonSculpt';
 
 /** Fully volumetric, bilaterally sculpted creature. All detail is authored geometry. */
@@ -48,11 +48,22 @@ export const dragonSkullField: SculptField = (x, y, z) => {
   return d;
 };
 
+/**
+ * 下颌：必须是**楔形**——从颌角向前收窄，前端是一个尖下巴，不是圆鼓鼓的肉球。
+ * 旧版的三个椭球（0.52×0.22 / 0.56×0.25 / 侧颊 0.22×0.38）都太圆，
+ * 圆起来就成了"猪下巴"。这一版把前端椭球压扁并前推，同时把中段抬高，
+ * 形成从颌角到下巴的斜线——那才是龙下半张脸的骨相。
+ */
 const jawField: SculptField = (x, y, z) => {
-  let d = ellipsoidDistance(x, y, z, 0, -0.23, 0.85, 0.52, 0.22, 0.96);
-  d = smoothUnion(d, ellipsoidDistance(x, y, z, 0, -0.23, 1.53, 0.56, 0.25, 0.36), 0.16);
+  // 后端（颌角处）：较宽、较厚
+  let d = ellipsoidDistance(x, y, z, 0, -0.23, 0.75, 0.5, 0.2, 0.78);
+  // 中段：略窄、更扁
+  d = smoothUnion(d, ellipsoidDistance(x, y, z, 0, -0.26, 1.3, 0.42, 0.16, 0.4), 0.14);
+  // 前端：窄而平，向前伸出（下巴尖）
+  d = smoothUnion(d, ellipsoidDistance(x, y, z, 0, -0.28, 1.72, 0.3, 0.11, 0.22), 0.1);
+  // 两侧的颌角肌：位置后移、变瘦，不与前部连成一个圆球
   for (const s of [-1, 1]) {
-    d = smoothUnion(d, ellipsoidDistance(x, y, z, s * 0.53, 0.02, 0.18, 0.22, 0.38, 0.42), 0.18);
+    d = smoothUnion(d, ellipsoidDistance(x, y, z, s * 0.48, 0.0, 0.1, 0.19, 0.34, 0.36), 0.16);
   }
   return d;
 };
@@ -102,11 +113,12 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   scaleMat.side = THREE.DoubleSide;
   const ridge = material(palette.highlight, 0.49, 0.18);
   const crease = material(completed ? '#344c26' : '#513a24', 0.75, 0);
-  const horn = material('#f2d99b', 0.4, 0.1);
-  const hornTip = material('#74604b', 0.56, 0.03);
+  const horn = material(palette.horn, 0.48, 0.07);
+  const hornTip = material(palette.hornTip, 0.56, 0.03);
   const maneMat = material(palette.mane, 0.65, 0.05);
   const maneLight = material(palette.maneLight, 0.63, 0.06);
-  const tooth = material('#e7d7b4', 0.27, 0.02);
+  const tooth = material('#ddc79a', 0.34, 0.02);
+  const accent = material(palette.flank, 0.5, 0.12);
   const oral = material('#24181a', 0.86, 0);
   const gum = material('#9e363e', 0.45, 0);
   const tongueMat = material('#d57479', 0.4, 0);
@@ -191,6 +203,14 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
       pos.setZ(i, pos.getZ(i) + amount * 0.7);
     }
     antler.geometry.computeVertexNormals();
+    const hornCurve = new THREE.CatmullRomCurve3(pts.map(v));
+    for (let ring = 0; ring < 9; ring++) {
+      const t = 0.055 + ring * 0.057;
+      const p = hornCurve.getPointAt(t);
+      const ringMesh = mesh(new THREE.TorusGeometry(0.17 * Math.pow(1 - t, 0.72), 0.009, 5, 18), ring % 3 ? horn : hornTip, 'antler-growth-ridge');
+      ringMesh.position.copy(p);
+      ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), hornCurve.getTangentAt(t));
+    }
     strand('antler-forward-prong', [[s * 0.86, 1.73, -0.45], [s * 0.67, 2.08, -0.1], [s * 0.73, 2.43, 0.12]], 0.1, horn);
     strand('antler-outer-prong', [[s * 1.13, 2.1, -0.7], [s * 1.56, 2.2, -0.52], [s * 1.76, 2.52, -0.43]], 0.085, horn);
     strand('antler-dark-tip', [[s * 1.37, 2.56, -0.91], [s * 1.35, 2.75, -0.97], [s * 1.27, 2.9, -1.02]], 0.043, hornTip);
@@ -235,12 +255,37 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     for (let j = 0; j < 4; j++) {
       strand('brow-crease', [[s * (0.3 + j * 0.11), 1.04 + j * 0.025, 0.78 - j * 0.06], [s * (0.4 + j * 0.12), 1.21, 0.66 - j * 0.08], [s * (0.48 + j * 0.12), 1.35, 0.39 - j * 0.05]], 0.011, crease);
     }
-    ellipsoid('nostril-depth', [s * 0.36, 0.22, 1.83], [0.106, 0.075, 0.09], oral);
-    strand('nostril-rim', [[s * 0.22, 0.2, 1.96], [s * 0.3, 0.32, 1.95], [s * 0.45, 0.29, 1.89], [s * 0.49, 0.2, 1.84]], 0.035, ridge);
+    // 鼻孔：**斜缝**而不是圆洞。两个圆洞是猪、圆洞正面看还像鼻环；
+    // 龙的鼻孔是向斜上方开的窄缝，外侧有翻起的鼻翼边。
+    const nostril = ellipsoid('nostril-depth', [s * 0.34, 0.19, 1.86], [0.085, 0.036, 0.05], oral);
+    nostril.rotation.z = s * 0.55;
+    nostril.rotation.x = -0.35;
+    strand('nostril-rim', [[s * 0.22, 0.18, 1.95], [s * 0.31, 0.25, 1.93], [s * 0.43, 0.24, 1.87], [s * 0.47, 0.17, 1.83]], 0.024, ridge);
+    // 鼻脊（只画一次，放在 s=-1 分支外）
     for (let j = 0; j < 3; j++) {
       strand('muzzle-wrinkle', [[s * (0.27 + j * 0.1), 0.16, 1.52 - j * 0.12], [s * (0.35 + j * 0.1), 0.23, 1.49 - j * 0.12], [s * (0.4 + j * 0.1), 0.24, 1.38 - j * 0.12]], 0.012, crease);
     }
   }
+
+  // Small recessed follicle pores follow the muzzle surface, not a painted decal.
+  const pores = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 8, 6), crease, 18);
+  pores.name = 'muzzle-follicle-pores';
+  const poreTransform = new THREE.Object3D();
+  let poreIndex = 0;
+  for (const s of [-1, 1]) for (let row = 0; row < 3; row++) for (let col = 0; col < 3; col++) {
+    const p = new THREE.Vector3(s * (0.2 + col * 0.12), -0.01 - row * 0.055, 2.2);
+    for (let step = 0; step < 50; step++) {
+      const distance = dragonSkullField(p.x, p.y, p.z);
+      if (distance < 0.001) break;
+      p.z -= Math.max(0.001, distance * 0.7);
+    }
+    const normal = fieldNormal(dragonSkullField, p);
+    poreTransform.position.copy(p).addScaledVector(normal, 0.001);
+    poreTransform.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    poreTransform.scale.set(0.012, 0.008, 0.002);
+    poreTransform.updateMatrix(); pores.setMatrixAt(poreIndex++, poreTransform.matrix);
+  }
+  head.add(pores);
 
   // Jaw is a separate volumetric sculpture, hinged at the skull, with a deep mouth.
   ellipsoid('mouth-cavity', [0, -0.43, 0.85], [0.53, 0.27, 0.96], oral);
@@ -248,13 +293,26 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   jaw.name = 'breathing-jaw';
   jaw.position.set(0, -0.45, 0);
   head.add(jaw);
-  sculpt(jawField, [-0.88, -0.6, -0.4], [0.88, 0.55, 2.02], 48, 'lower-jaw', jaw);
+  // 采样盒向后收一点、向下拉一点：下颌前端要够到 z≈1.95（吻端下方）
+  sculpt(jawField, [-0.8, -0.62, -0.35], [0.8, 0.5, 1.98], 52, 'lower-jaw', jaw);
+  // 下巴尖：一个向下前探的骨节，把"肉球"收成"尖"
+  ellipsoid('chin-beak', [0, -0.34, 1.92], [0.19, 0.075, 0.1], skin, jaw);
   ellipsoid('tongue', [0, -0.01, 1.03], [0.33, 0.09, 0.7], tongueMat, jaw);
+  // 下颌底面的阴影带：不靠灯光，直接一块深色几何把它压下去，
+  // 否则下颌在强主光下是一块发白的"肉垫"，读作猪嘴。
+  const jawShade = new THREE.Mesh(
+    new THREE.SphereGeometry(1, 20, 12),
+    new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.85, metalness: 0 })
+  );
+  jawShade.name = 'jaw-under-shadow';
+  jawShade.position.set(0, -0.34, 1.05);
+  jawShade.scale.set(0.4, 0.075, 0.86);
+  jaw.add(jawShade);
   strand('tongue-groove', [[0, 0.08, 0.5], [0, 0.08, 1.1], [0, 0.055, 1.62]], 0.009, gum, jaw);
   for (const s of [-1, 1]) {
     strand('upper-gum', [[s * 0.36, -0.19, 1.83], [s * 0.48, -0.25, 1.35], [s * 0.48, -0.25, 0.65], [s * 0.48, -0.17, 0.18]], 0.065, gum);
     strand('upper-lip', [[0, -0.16, 1.99], [s * 0.47, -0.18, 1.79], [s * 0.58, -0.19, 1.02], [s * 0.66, -0.08, 0.29]], 0.06, skin);
-    strand('lower-gum', [[s * 0.38, -0.02, 1.73], [s * 0.43, 0.02, 1.03], [s * 0.43, 0.08, 0.28]], 0.055, gum, jaw);
+    strand('lower-gum', [[s * 0.26, -0.06, 1.8], [s * 0.4, 0.0, 1.2], [s * 0.44, 0.06, 0.3]], 0.05, gum, jaw);
     for (let i = 0; i < 9; i++) {
       const z = 1.71 - i * 0.17;
       const x = s * (0.38 + Math.sin(i / 8 * Math.PI) * 0.08);
@@ -289,8 +347,8 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     dummy.scale.set(size, size * 1.16, size * 0.3);
     dummy.updateMatrix();
     transforms.push(dummy.matrix.clone());
-    const c = new THREE.Color(palette.scales);
-    c.multiplyScalar(0.87 + (Math.sin(seed * 78.23) + 1) * 0.07);
+    const temple = THREE.MathUtils.smoothstep(Math.abs(p.x), 0.55, 0.94);
+    const c = dragonScalePigment(completed, temple * (p.z < 0.7 ? 0.9 : 0.3), seed);
     scaleColors.push(c);
   };
   for (let row = 0; row < 24; row++) for (let col = 0; col < 23; col++) {
@@ -328,6 +386,8 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   neckScales.castShadow = false;
   neckScales.receiveShadow = true;
   root.add(neckScales);
+  // 整龙模式：头自带的那截颈会与身体曲线在颈部重叠，所以只保留头本体
+  // （颈由整龙模型的"尾-身-颈"一体曲线负责，不重复画）。
   if (options.includeNeck === false) {
     root.children.forEach(obj => { if (obj !== head) obj.visible = false; });
   }
@@ -369,8 +429,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   for (const s of [-1, 1]) {
     const ear = ellipsoid('ear-cartilage', [s * 0.89, 0.8, -0.37], [0.18, 0.29, 0.12], skin);
     ear.rotation.z = -s * 0.55;
-    const inner = ellipsoid('ear-interior', [s * 0.99, 0.84, -0.24], [0.07, 0.18, 0.03], crease);
+    const inner = ellipsoid('ear-interior', [s * 0.99, 0.84, -0.24], [0.07, 0.18, 0.03], accent);
     inner.rotation.z = -s * 0.55;
+    strand('temple-colour-ridge', [[s * 0.88, 0.49, 0.17], [s * 0.94, 0.19, 0.18], [s * 0.84, -0.05, 0.12]], 0.035, accent);
+    strand('cheek-fold-highlight', [[s * 0.72, 0.04, 0.54], [s * 0.79, -0.1, 0.42], [s * 0.65, -0.19, 0.32]], 0.02, ridge);
     strand('cheek-horn', [[s * 0.77, -0.06, 0.1], [s * 1.02, -0.05, -0.08], [s * 1.17, 0.12, -0.29]], 0.09, horn);
   }
 

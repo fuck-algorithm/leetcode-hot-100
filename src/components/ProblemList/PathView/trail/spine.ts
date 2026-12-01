@@ -370,10 +370,12 @@ export const buildDorsalRibbon = (d: string, options: FinOptions): FinRibbon | n
     // 起伏从 0.18 到 1：峰与谷之间有明显高低差，鳍膜才是"一波一波"的
     const h = H * (0.18 + 0.82 * rise) * Math.max(0, fade);
 
-    const ox = smp.p.x + smp.nx * (halfW - 1.5 + h);
-    const oy = smp.p.y + smp.ny * (halfW - 1.5 + h);
-    const ix = smp.p.x + smp.nx * (halfW - 2.5);
-    const iy = smp.p.y + smp.ny * (halfW - 2.5);
+    // 内缘贴住背线（比体表外沿内收 1px），外缘只比它高出 h——
+    // 鳍膜必须**窄**：占满半个身体就成了"披风"，看不出是背鳍。
+    const ix = smp.p.x + smp.nx * (halfW - 1.0);
+    const iy = smp.p.y + smp.ny * (halfW - 1.0);
+    const ox = smp.p.x + smp.nx * (halfW - 1.0 + h);
+    const oy = smp.p.y + smp.ny * (halfW - 1.0 + h);
     outer.push(`${ox.toFixed(1)} ${oy.toFixed(1)}`);
     inner.push(`${ix.toFixed(1)} ${iy.toFixed(1)}`);
   }

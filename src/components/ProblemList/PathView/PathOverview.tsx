@@ -1,12 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { LearningPath } from '../data/learningPaths';
 import AscensionNode from './AscensionNode';
-import { AnimatedChineseDragonHead } from './trail/AnimatedChineseDragonHead';
+import { WholeDragon3D } from './trail/WholeDragon3D';
 import OverviewPathNode, {
   OverviewCompletionStats,
   OverviewPathStats,
 } from './OverviewPathNode';
-import TrailConnectors, {
+import {
   TrailConnection,
   RoadMaterial,
 } from './trail/TrailConnectors';
@@ -251,12 +251,17 @@ const PathOverview: React.FC<PathOverviewProps> = ({
         girth: 1.24,   // 接到龙头处最粗，形成"颈"的体量
       });
 
-      // 龙脖不再用 SVG 补：3D 龙首自带颈部与身体，
-      // 再加一段 SVG 反而会插进模型里、露出断头（踩过）。
+      // 统一三维模型将这里的末点继续扫掠至龙首颈根；不再叠独立画布。
     }
 
     return result;
   }, [decoratedPaths, layout, overallStats.percentage, width, materialOf]);
+
+  const wholeHead = useMemo(() => layout.dragon.head ? {
+    x: layout.dragon.head.x,
+    y: layout.dragon.head.y - 15,
+    size: compact ? 300 : 420,
+  } : null, [layout.dragon.head, compact]);
 
   const handlePathOpen = useCallback(
     (pathId: string) => onPathClick(pathId),
@@ -284,17 +289,15 @@ const PathOverview: React.FC<PathOverviewProps> = ({
         style={{ minHeight: layout.height }}
         ref={stageRef}
       >
-        {/* 龙身保持 SVG，只有小尺寸龙首画布执行动画。 */}
-        <TrailConnectors
-          className="path-overview-svg path-overview-svg--underlay"
-          width={width}
-          height={layout.height}
-          connections={connections}
-          variant="raised"
-          dragon={layout.dragon}
-          claws
-          completed={overallStats.percentage >= 100}
-        />
+        {wholeHead && (
+          <WholeDragon3D
+            width={width}
+            height={layout.height}
+            connections={connections}
+            head={wholeHead}
+            completed={overallStats.percentage >= 100}
+          />
+        )}
 
         <div className="path-overview-nodes" ref={nodesRef}>
           {decoratedPaths.map((item, index) => (
@@ -332,25 +335,7 @@ const PathOverview: React.FC<PathOverviewProps> = ({
           </div>
         )}
 
-        {/* 自建 Three.js 龙首：可见时播放，WebGL 不可用时显示 SVG。 */}
-        {layout.dragon?.head && (
-          <div
-            className="dragon-head3d-wrapper"
-            style={{
-              left: `${layout.dragon.head.x}px`,
-              // 颈部从画布顶部伸入，与上方 SVG 龙身重叠衔接。
-              top: `${layout.dragon.head.y - 240}px`,
-              width: compact ? 300 : 420,
-              height: compact ? 300 : 420,
-            }}
-          >
-            <AnimatedChineseDragonHead
-              width={compact ? 300 : 420}
-              height={compact ? 300 : 420}
-              completed={overallStats.percentage >= 100}
-            />
-          </div>
-        )}
+
       </div>
     </div>
   );

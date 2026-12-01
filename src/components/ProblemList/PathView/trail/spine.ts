@@ -348,7 +348,7 @@ export const buildDorsalRibbon = (d: string, options: FinOptions): FinRibbon | n
   if (samples.length < 6) return null;
 
   const halfW = bodyWidth / 2;
-  const waveLen = Math.max(26, bodyWidth * 1.5);   // 一个起伏的弧长
+  const waveLen = Math.max(20, bodyWidth * 1.0);   // 一个起伏的弧长
   const H = height * girth;
 
   // 沿曲线累计弧长，用于正弦相位
@@ -367,7 +367,8 @@ export const buildDorsalRibbon = (d: string, options: FinOptions): FinRibbon | n
     // 每个起伏是 1 个正弦半波（只取上半波，永远高于背线）
     const ph = (acc / waveLen) * Math.PI * 2;
     const rise = Math.abs(Math.sin(ph));   // 0..1..0，像一波一波的鳍
-    const h = H * (0.35 + 0.65 * rise) * Math.max(0, fade);
+    // 起伏从 0.18 到 1：峰与谷之间有明显高低差，鳍膜才是"一波一波"的
+    const h = H * (0.18 + 0.82 * rise) * Math.max(0, fade);
 
     const ox = smp.p.x + smp.nx * (halfW - 1.5 + h);
     const oy = smp.p.y + smp.ny * (halfW - 1.5 + h);
@@ -376,8 +377,20 @@ export const buildDorsalRibbon = (d: string, options: FinOptions): FinRibbon | n
     outer.push(`${ox.toFixed(1)} ${oy.toFixed(1)}`);
     inner.push(`${ix.toFixed(1)} ${iy.toFixed(1)}`);
   }
-  // 闭合：外缘沿下游回来，从内缘回到起点
-  const ribbon = `M ${outer.join(' L ')} L ${inner.reverse().join(' L ')} Z`;
-  const edge = `M ${outer.join(' L ')}`;
+  // 闭合：外缘用平滑样条串起来（不能直接 L，否则正弦的峰就是尖齿），
+  // 再沿内缘回到起点。这样整条鳍膜的轮廓是一条圆滑的波浪。
+  const smooth = (pts: string[]): string => {
+    if (pts.length < 3) return `M ${pts.join(' L ')}`;
+    const out: string[] = [`M ${pts[0]}`];
+    for (let i = 1; i < pts.length - 1; i++) {
+      const [bx, by] = pts[i].split(' ').map(Number);
+      const [cx, cy] = pts[i + 1].split(' ').map(Number);
+      out.push(`Q ${bx} ${by} ${((bx + cx) / 2).toFixed(1)} ${((by + cy) / 2).toFixed(1)}`);
+    }
+    out.push(`L ${pts[pts.length - 1]}`);
+    return out.join(' ');
+  };
+  const ribbon = `${smooth(outer)} L ${inner.slice().reverse().join(' L ')} Z`;
+  const edge = smooth(outer);
   return { d: ribbon, edge };
 };

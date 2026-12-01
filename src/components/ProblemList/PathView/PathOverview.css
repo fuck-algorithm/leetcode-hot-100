@@ -875,3 +875,28 @@
 .animated-cn-dragon.is-ready .dragon-head-3d:active {
   cursor: grabbing;
 }
+
+
+/* Single viewport-sized WebGL window for the COMPLETE 3D dragon. */
+.whole-dragon-3d {
+  position: absolute;
+  inset: 0 auto auto 0;
+  z-index: 2;
+  pointer-events: none;
+}
+.whole-dragon-3d > canvas {
+  position: absolute;
+  left: 0;
+  display: block;
+  pointer-events: none;
+  visibility: hidden;
+}
+.whole-dragon-3d.is-ready > canvas { visibility: visible; }
+.whole-dragon-3d.is-ready .whole-dragon-fallback { visibility: hidden; }
+.whole-dragon-head-hit {
+  position: absolute;
+  pointer-events: auto;
+  touch-action: pan-y;
+  cursor: grab;
+}
+.whole-dragon-head-hit:active { cursor: grabbing; }

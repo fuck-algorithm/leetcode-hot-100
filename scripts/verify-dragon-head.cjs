@@ -1,4 +1,4 @@
-/* Run against npm start: DRAGON_URL=http://localhost:3000/leetcode-hot-100/#/path node scripts/verify-dragon-head.cjs */
+/* Unified whole-dragon production/online acceptance. No mocked Three.js renderer. */
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -17,76 +17,105 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     page.on('console', message => {
-      if (message.type() === 'error' && message.text().includes('<path> attribute d')) {
-        errors.push(message.text());
-      }
+      if (message.type() === 'error' && /<path> attribute d|THREE\./.test(message.text())) errors.push(message.text());
     });
-    // Count actual head draw calls, not just requestAnimationFrame callbacks.
     await page.evaluateOnNewDocument(() => {
-      window.__headDraws = 0;
+      window.__dragonDraws = 0;
       for (const type of [window.WebGLRenderingContext, window.WebGL2RenderingContext]) {
         if (!type) continue;
-        const original = type.prototype.drawElements;
-        type.prototype.drawElements = function (...args) {
-          if (this.canvas.closest('.animated-cn-dragon')) window.__headDraws++;
-          return original.apply(this, args);
-        };
+        for (const name of ['drawElements', 'drawElementsInstanced']) {
+          const original = type.prototype[name];
+          if (!original) continue;
+          type.prototype[name] = function (...args) {
+            if (this.canvas.closest('.whole-dragon-3d')) window.__dragonDraws++;
+            return original.apply(this, args);
+          };
+        }
       }
     });
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
     await page.goto(url, { waitUntil: 'networkidle2', timeout: 120000 });
-    await page.waitForSelector('.animated-cn-dragon.is-ready', { timeout: 90000 });
-    const centerHead = () => page.$eval('.dragon-head3d-wrapper', el => el.scrollIntoView({ block: 'center' }));
-    const head = await page.$('.animated-cn-dragon');
+    await page.waitForSelector('.whole-dragon-3d.is-ready', { timeout: 90000 });
+    const centerHead = () => page.$eval('.whole-dragon-head-hit', el => el.scrollIntoView({ block: 'center' }));
+    const drawCount = () => page.evaluate(() => window.__dragonDraws);
+    const headShot = async file => {
+      const element = await page.$('.whole-dragon-head-hit');
+      return element.screenshot(file ? { path: path.join(output, file) } : {});
+    };
+    const centerLocal = y => page.$eval('.whole-dragon-3d', (el, localY) => window.scrollTo(0, el.getBoundingClientRect().top + scrollY + localY - innerHeight / 2), y);
+    const assertViewportCanvas = async () => {
+      const info = await page.$eval('.whole-dragon-3d', el => {
+        const c = el.querySelector('canvas');
+        return { canvases: el.querySelectorAll('canvas').length, height: c.height, ratio: Math.min(devicePixelRatio || 1, 1.75), screenHeight: innerHeight, fallback: getComputedStyle(el.querySelector('.whole-dragon-fallback')).visibility, scales: Number(el.dataset.bodyScales) };
+      });
+      assert.equal(info.canvases, 1, 'Entire dragon shares ONE WebGL canvas');
+      assert(info.height <= (info.screenHeight + 161) * info.ratio, 'Render target stays viewport-sized, never full-page');
+      assert.equal(info.fallback, 'hidden', 'SVG body and claws must not show during normal 3D rendering');
+      assert(info.scales > 8000, 'Whole body contains thousands of geometric scales');
+    };
+
+    // Static body and tail: on-demand redraw only. UI remains interactive above it.
+    await centerLocal(50);
+    await wait(700);
+    await assertViewportCanvas();
+    await page.screenshot({ path: path.join(output, 'tail.png') });
+    const stable = await drawCount();
+    await wait(350);
+    assert.equal(await drawCount(), stable, 'Body-only view must not continuously redraw');
+    const claws = await page.$eval('.whole-dragon-3d', el => JSON.parse(el.dataset.claws));
+    assert.equal(claws.length, 4, 'Four actual modeled legs');
+    for (let i = 0; i < claws.length; i++) {
+      await centerLocal(claws[i].y);
+      await wait(450);
+      await assertViewportCanvas();
+      await page.screenshot({ path: path.join(output, `claw-${i + 1}.png`) });
+    }
+    await page.$eval('.path-overview-node', el => el.scrollIntoView({ block: 'center' }));
+    assert(await page.$eval('.path-overview-node', el => {
+      const r = el.getBoundingClientRect();
+      const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+      return el.contains(top);
+    }), 'WebGL layer must not intercept learning-node clicks');
+    await centerLocal(claws[0].y + 400);
+    await wait(400);
+    await page.screenshot({ path: path.join(output, 'body.png') });
+
     await centerHead();
-    await wait(800);
-    const first = await head.screenshot();
-    await wait(600);
-    const second = await head.screenshot();
-    assert(!first.equals(second), 'Visible head must animate');
+    await wait(1000);
+    await assertViewportCanvas();
+    const first = await headShot();
+    await wait(500);
+    assert(!first.equals(await headShot()), 'Head and whiskers must animate');
     await page.screenshot({ path: path.join(output, 'desktop.png') });
-    // Freeze creature time (not camera interaction) by keeping the initial pose
-    // comparison for reduced motion below; drag here checks visible parallax.
-    const bounds = await head.boundingBox();
-    await page.mouse.move(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5);
+    const hit = await page.$('.whole-dragon-head-hit');
+    const rect = await hit.boundingBox();
+    await page.mouse.move(rect.x + rect.width / 2, rect.y + rect.height / 2);
     await page.mouse.down();
-    await page.mouse.move(bounds.x + bounds.width * 0.78, bounds.y + bounds.height * 0.5, { steps: 16 });
+    await page.mouse.move(rect.x + rect.width * 0.78, rect.y + rect.height / 2, { steps: 16 });
     await page.mouse.up();
     await page.mouse.move(0, 0);
-    await wait(1500);
-    const sideView = await head.screenshot({ path: path.join(output, 'side.png') });
-    assert(!sideView.equals(first), 'Dragging must reveal a different volumetric view');
-    // Return to a front-facing pose for the remaining rendering checks.
-    await page.mouse.move(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5);
-    await page.mouse.move(0, 0);
-    await wait(1000);
+    await wait(1200);
+    assert(!first.equals(await headShot('side.png')), 'Attached head can turn without separating from the neck');
 
-    await page.evaluate(() => window.scrollTo(0, 0));
-    await wait(500);
-    const before = await page.evaluate(() => window.__headDraws);
-    await wait(400);
-    assert.equal(await page.evaluate(() => window.__headDraws), before, 'Offscreen head must stop rendering');
-
-    await centerHead();
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
-    // Allow the last GPU/compositor frame to settle before comparing screenshots.
     await wait(1000);
-    const staticFirst = await head.screenshot();
-    const drawCount = await page.evaluate(() => window.__headDraws);
-    await wait(500);
-    const staticSecond = await head.screenshot();
-    // Compare decoded pixels: PNG bytes and subpixel compositor edges are not
-    // guaranteed identical across Chromium screenshots of the same static canvas.
-    const changedFraction = await page.evaluate(async (images) => {
+    const staticCount = await drawCount();
+    await wait(400);
+    assert.equal(await drawCount(), staticCount, 'Reduced motion must not redraw while idle');
+    // Element screenshots may scroll the page or resize Chromium's capture surface;
+    // either event legitimately redraws the single moving viewport once.
+    const staticFirst = await headShot();
+    await wait(400);
+    const staticSecond = await headShot();
+    // Decode PNGs and allow compositor rounding on a few antialiased pixels.
+    const changedFraction = await page.evaluate(async images => {
       const pixels = await Promise.all(images.map(src => new Promise(resolve => {
         const image = new Image();
         image.onload = () => {
           const canvas = document.createElement('canvas');
-          canvas.width = image.width;
-          canvas.height = image.height;
-          const context = canvas.getContext('2d');
-          context.drawImage(image, 0, 0);
-          resolve(context.getImageData(0, 0, image.width, image.height).data);
+          canvas.width = image.width; canvas.height = image.height;
+          const ctx = canvas.getContext('2d'); ctx.drawImage(image, 0, 0);
+          resolve(ctx.getImageData(0, 0, image.width, image.height).data);
         };
         image.src = 'data:image/png;base64,' + src;
       })));
@@ -96,36 +125,46 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
       }
       return changed / (pixels[0].length / 4);
     }, [staticFirst.toString('base64'), staticSecond.toString('base64')]);
-    assert(changedFraction < 0.01, 'Reduced-motion pose must remain visually static');
-    assert.equal(await page.evaluate(() => window.__headDraws), drawCount, 'Reduced motion must not redraw');
+    assert(changedFraction < 0.01, 'Reduced-motion head stays visually static');
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
     await wait(300);
-    assert((await page.evaluate(() => window.__headDraws)) > drawCount, 'Motion preference changes must resume rendering');
+    assert((await drawCount()) > staticCount, 'Motion resumes when preference changes');
+    await centerLocal(100);
+    await wait(500);
+    const away = await drawCount();
+    await wait(400);
+    assert.equal(await drawCount(), away, 'Head animation pauses away from the head');
 
     await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 1 });
-    await wait(600);
+    await wait(800);
     await centerHead();
-    await wait(500);
-    const rect = await head.boundingBox();
-    assert(rect.x >= 0 && rect.x + rect.width <= 390, 'Mobile head must fit the viewport');
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, 'No mobile horizontal overflow');
+    await wait(700);
+    await assertViewportCanvas();
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), 'No mobile horizontal overflow');
+    const mobileHead = await page.$('.whole-dragon-head-hit');
+    const mobileRect = await mobileHead.boundingBox();
+    assert(mobileRect.x >= 0 && mobileRect.x + mobileRect.width <= 390, 'Head fits mobile screen');
     await page.screenshot({ path: path.join(output, 'mobile.png') });
+    const mobileClaws = await page.$eval('.whole-dragon-3d', el => JSON.parse(el.dataset.claws));
+    await centerLocal(mobileClaws[2].y);
+    await wait(400);
+    await page.screenshot({ path: path.join(output, 'mobile-claws.png') });
+    await centerHead();
+    await wait(400);
 
-    // Real WebGL context loss, SVG fallback, and automatic recovery.
-    await page.$eval('.animated-cn-dragon canvas', canvas => {
+    await page.$eval('.whole-dragon-3d canvas', canvas => {
       const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-      window.__headContext = gl.getExtension('WEBGL_lose_context');
-      window.__headContext.loseContext();
+      window.__dragonContext = gl.getExtension('WEBGL_lose_context');
+      window.__dragonContext.loseContext();
     });
-    await page.waitForSelector('.animated-cn-dragon:not(.is-ready)');
-    assert.equal(await page.$eval('.animated-cn-dragon-fallback', el => getComputedStyle(el).visibility), 'visible');
+    await page.waitForSelector('.whole-dragon-3d:not(.is-ready)');
+    assert.equal(await page.$eval('.whole-dragon-fallback', el => getComputedStyle(el).visibility), 'visible');
     await wait(250);
-    await page.evaluate(() => window.__headContext.restoreContext());
-    await page.waitForSelector('.animated-cn-dragon.is-ready', { timeout: 90000 });
-    await wait(300);
-    assert.equal(await page.$$eval('.animated-cn-dragon canvas', els => els.length), 1, 'Context recovery must not duplicate canvases');
-
+    await page.evaluate(() => window.__dragonContext.restoreContext());
+    await page.waitForSelector('.whole-dragon-3d.is-ready', { timeout: 90000 });
+    await assertViewportCanvas();
     const fallbackPage = await browser.newPage();
+    fallbackPage.on('pageerror', error => errors.push(error.message));
     await fallbackPage.evaluateOnNewDocument(() => {
       const original = HTMLCanvasElement.prototype.getContext;
       HTMLCanvasElement.prototype.getContext = function (type, ...args) {
@@ -134,13 +173,11 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
       };
     });
     await fallbackPage.goto(url, { waitUntil: 'networkidle2', timeout: 120000 });
-    await fallbackPage.waitForSelector('.animated-cn-dragon:not(.is-ready) .cn-dragon-head');
-    assert.equal(await fallbackPage.$eval('.animated-cn-dragon-fallback', el => getComputedStyle(el).visibility), 'visible');
-    assert.equal(await fallbackPage.$$eval('.animated-cn-dragon canvas', els => els.length), 0);
-    assert.deepEqual(errors, [], 'No uncaught browser errors');
-    console.log('PASS: desktop/mobile rendering, draggable volumetric side view, moving whiskers, offscreen pause, reduced motion, context recovery, WebGL fallback.');
+    await fallbackPage.waitForSelector('.whole-dragon-3d:not(.is-ready) .cn-dragon-head', { timeout: 90000 });
+    assert.equal(await fallbackPage.$eval('.whole-dragon-fallback', el => getComputedStyle(el).visibility), 'visible');
+    assert.equal(await fallbackPage.$$eval('.whole-dragon-3d canvas', els => els.length), 0);
+    assert.deepEqual(errors, [], 'No uncaught page or SVG/Three.js errors');
+    console.log('PASS: unified 3D head/body/tail/four claws, one viewport canvas, UI hit-testing, desktop/mobile, animation, reduced motion, context recovery, SVG fallback.');
     console.log(`Screenshots: ${output}`);
-  } finally {
-    await browser.close();
-  }
+  } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

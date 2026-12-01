@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { dragonPalette } from './dragonPalette';
 import { ellipsoidDistance, fieldNormal, sculptSurface, smoothUnion, SculptField } from './dragonSculpt';
 
 /** Fully volumetric, bilaterally sculpted creature. All detail is authored geometry. */
@@ -57,7 +58,7 @@ const jawField: SculptField = (x, y, z) => {
 };
 
 /** Curved overlapping shield, not an extruded 2D badge. +Z is the surface normal. */
-function scaleGeometry() {
+export function scaleGeometry() {
   const p: number[] = [0, 0, 0.11], index: number[] = [];
   const n = 12;
   for (let ring = 1; ring <= 3; ring++) {
@@ -82,7 +83,8 @@ function scaleGeometry() {
   return g;
 }
 
-export function createChineseDragonModel(completed: boolean): ChineseDragonModel {
+export function createChineseDragonModel(completed: boolean, options: { includeNeck?: boolean } = {}): ChineseDragonModel {
+  const palette = dragonPalette(completed);
   const root = new THREE.Group();
   root.name = 'sculpted-chinese-dragon';
   const head = new THREE.Group();
@@ -94,22 +96,22 @@ export function createChineseDragonModel(completed: boolean): ChineseDragonModel
     materials.push(m);
     return m;
   };
-  const skin = material(completed ? '#728652' : '#9a763c', 0.63, 0.07);
-  const scaleMat = material(completed ? '#93ab58' : '#b69a62', 0.57, 0.1);
+  const skin = material(palette.skin, 0.5, 0.22);
+  const scaleMat = material(palette.scales, 0.46, 0.24);
   scaleMat.color.set('#ffffff');
   scaleMat.side = THREE.DoubleSide;
-  const ridge = material(completed ? '#b7c57c' : '#bfa46e', 0.6, 0.08);
+  const ridge = material(palette.highlight, 0.49, 0.18);
   const crease = material(completed ? '#344c26' : '#513a24', 0.75, 0);
-  const horn = material('#c8b78e', 0.48, 0.05);
+  const horn = material('#f2d99b', 0.4, 0.1);
   const hornTip = material('#74604b', 0.56, 0.03);
-  const maneMat = material(completed ? '#697650' : '#766045', 0.76, 0.05);
-  const maneLight = material(completed ? '#a2aa79' : '#ad956e', 0.72, 0.05);
+  const maneMat = material(palette.mane, 0.65, 0.05);
+  const maneLight = material(palette.maneLight, 0.63, 0.06);
   const tooth = material('#e7d7b4', 0.27, 0.02);
   const oral = material('#24181a', 0.86, 0);
-  const gum = material('#71413a', 0.5, 0);
-  const tongueMat = material('#a06960', 0.47, 0);
+  const gum = material('#9e363e', 0.45, 0);
+  const tongueMat = material('#d57479', 0.4, 0);
   const eyeWhite = material('#211c13', 0.25, 0);
-  const iris = material('#aa8138', 0.36, 0.05);
+  const iris = material('#f5ad22', 0.3, 0.1);
   const pupil = material('#070a08', 0.15, 0);
   const cornea = new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.23, roughness: 0.06, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false });
   materials.push(cornea);
@@ -141,7 +143,7 @@ export function createChineseDragonModel(completed: boolean): ChineseDragonModel
       const grain = Math.sin(x * 87 + Math.sin(z * 53)) * Math.sin(y * 79 + z * 47);
       const amount = 0.0025 * grain;
       pos.setXYZ(i, x + normals.getX(i) * amount, y + normals.getY(i) * amount, z + normals.getZ(i) * amount);
-      const c = new THREE.Color(completed ? '#839765' : '#b08a45');
+      const c = new THREE.Color(palette.skin);
       c.multiplyScalar(0.93 + grain * 0.035 + 0.06 * Math.sin(x * 9 + y * 5 + z * 12));
       colors.push(c.r, c.g, c.b);
     }
@@ -282,7 +284,7 @@ export function createChineseDragonModel(completed: boolean): ChineseDragonModel
     dummy.scale.set(size, size * 1.16, size * 0.3);
     dummy.updateMatrix();
     transforms.push(dummy.matrix.clone());
-    const c = new THREE.Color(completed ? '#9bad68' : '#bb9958');
+    const c = new THREE.Color(palette.scales);
     c.multiplyScalar(0.87 + (Math.sin(seed * 78.23) + 1) * 0.07);
     scaleColors.push(c);
   };
@@ -316,11 +318,14 @@ export function createChineseDragonModel(completed: boolean): ChineseDragonModel
     dummy.scale.set(0.05 + t * 0.025, 0.075, 0.025);
     dummy.updateMatrix();
     neckScales.setMatrixAt(row * 18 + col, dummy.matrix);
-    neckScales.setColorAt(row * 18 + col, new THREE.Color(completed ? '#92a368' : '#b99a5c'));
+    neckScales.setColorAt(row * 18 + col, new THREE.Color(palette.scales));
   }
   neckScales.castShadow = false;
   neckScales.receiveShadow = true;
   root.add(neckScales);
+  if (options.includeNeck === false) {
+    root.children.forEach(obj => { if (obj !== head) obj.visible = false; });
+  }
 
   // Flowing mane: curved, irregular locks with fine cylindrical hair filaments.
   const maneLocks: { obj: THREE.Mesh; phase: number }[] = [];

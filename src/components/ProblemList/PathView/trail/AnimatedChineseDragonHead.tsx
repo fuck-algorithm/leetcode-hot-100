@@ -25,29 +25,50 @@ export const AnimatedChineseDragonHead: React.FC<Props> = ({ width, height, comp
       // The authored SVG remains visible when WebGL is unavailable.
       return;
     }
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = true;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.setSize(width, height);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.18;
+    renderer.toneMappingExposure = 1.1;
     renderer.setClearColor(0x000000, 0);
     mount.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const aspect = width / height;
-    const halfHeight = 2.38;
-    const camera = new THREE.OrthographicCamera(-halfHeight * aspect, halfHeight * aspect, halfHeight, -halfHeight, 0.1, 40);
-    camera.position.set(-0.15, 0.48, 12);
-    camera.lookAt(-0.15, 0.48, 0);
-    scene.add(new THREE.HemisphereLight(0xfff4db, 0x4a3024, 1.7));
-    const key = new THREE.DirectionalLight(0xffe7ba, 3.1);
-    key.position.set(-3, 5, 6);
+    // Perspective and a three-quarter view expose both the muzzle depth and far eye.
+    const camera = new THREE.PerspectiveCamera(35, width / height, 0.1, 45);
+    const target = new THREE.Vector3(0, 0.82, 0.38);
+    const view = { yaw: 0.66, pitch: 0.12 };
+    let desiredYaw = view.yaw;
+    let desiredPitch = view.pitch;
+    const cameraPosition = () => {
+      camera.position.set(
+        target.x + 9.6 * Math.sin(view.yaw) * Math.cos(view.pitch),
+        target.y + 9.6 * Math.sin(view.pitch),
+        target.z + 9.6 * Math.cos(view.yaw) * Math.cos(view.pitch)
+      );
+      camera.lookAt(target);
+    };
+    cameraPosition();
+    scene.add(new THREE.HemisphereLight(0xdbe7f4, 0x57412a, 0.8));
+    const key = new THREE.DirectionalLight(0xffe5be, 3.5);
+    key.position.set(-3, 6, 7);
+    key.castShadow = true;
+    key.shadow.mapSize.set(1024, 1024);
+    key.shadow.camera.left = -4;
+    key.shadow.camera.right = 4;
+    key.shadow.camera.top = 5;
+    key.shadow.camera.bottom = -4;
+    key.shadow.normalBias = 0.018;
+    key.shadow.bias = -0.0001;
+    key.shadow.radius = 3;
     scene.add(key);
-    const fill = new THREE.DirectionalLight(0xc4defa, 1.25);
-    fill.position.set(4, 1, 4);
+    const fill = new THREE.DirectionalLight(0xb5cde8, 0.85);
+    fill.position.set(5, 1, 4);
     scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xffc365, 2.5);
-    rim.position.set(2, 3, -3);
+    const rim = new THREE.DirectionalLight(0xffd39a, 3);
+    rim.position.set(-2, 3, -4);
     scene.add(rim);
     const model = createChineseDragonModel(completed);
     scene.add(model.root);
@@ -61,6 +82,14 @@ export const AnimatedChineseDragonHead: React.FC<Props> = ({ width, height, comp
     let disposed = false;
     const draw = () => {
       if (disposed || lost) return;
+      if (motion.matches) {
+        view.yaw = 0.66;
+        view.pitch = 0.12;
+      } else {
+        view.yaw += (desiredYaw - view.yaw) * 0.14;
+        view.pitch += (desiredPitch - view.pitch) * 0.14;
+      }
+      cameraPosition();
       model.update(motion.matches ? 0 : elapsed);
       renderer.render(scene, camera);
     };
@@ -91,6 +120,36 @@ export const AnimatedChineseDragonHead: React.FC<Props> = ({ width, height, comp
       sync();
     }, { rootMargin: '80px' }) : null;
     observer?.observe(mount);
+    // Hover gives gentle parallax; dragging inspects the actual full-depth sculpture.
+    let dragging = false;
+    let dragX = 0;
+    let startYaw = 0;
+    const pointerDown = (event: PointerEvent) => {
+      if (motion.matches) return;
+      dragging = true;
+      dragX = event.clientX;
+      startYaw = desiredYaw;
+      mount.setPointerCapture(event.pointerId);
+    };
+    const pointerMove = (event: PointerEvent) => {
+      if (motion.matches) return;
+      if (dragging) {
+        desiredYaw = Math.max(-1.1, Math.min(1.6, startYaw + (event.clientX - dragX) * 0.008));
+      } else if (event.pointerType === 'mouse') {
+        const rect = mount.getBoundingClientRect();
+        desiredYaw = 0.66 + ((event.clientX - rect.left) / rect.width - 0.5) * 0.3;
+        desiredPitch = 0.12 + ((event.clientY - rect.top) / rect.height - 0.5) * 0.12;
+      }
+    };
+    const pointerUp = () => { dragging = false; };
+    const pointerLeave = () => {
+      if (!dragging) desiredPitch = 0.12;
+    };
+    mount.addEventListener('pointerdown', pointerDown);
+    mount.addEventListener('pointermove', pointerMove);
+    mount.addEventListener('pointerup', pointerUp);
+    mount.addEventListener('pointercancel', pointerUp);
+    mount.addEventListener('pointerleave', pointerLeave);
     motion.addEventListener('change', sync);
     document.addEventListener('visibilitychange', sync);
     const onLost = (event: Event) => {
@@ -119,7 +178,13 @@ export const AnimatedChineseDragonHead: React.FC<Props> = ({ width, height, comp
       document.removeEventListener('visibilitychange', sync);
       renderer.domElement.removeEventListener('webglcontextlost', onLost);
       renderer.domElement.removeEventListener('webglcontextrestored', onRestored);
+      mount.removeEventListener('pointerdown', pointerDown);
+      mount.removeEventListener('pointermove', pointerMove);
+      mount.removeEventListener('pointerup', pointerUp);
+      mount.removeEventListener('pointercancel', pointerUp);
+      mount.removeEventListener('pointerleave', pointerLeave);
       model.dispose();
+      key.shadow.map?.dispose();
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();

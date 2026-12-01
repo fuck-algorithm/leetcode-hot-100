@@ -15,6 +15,31 @@ describe('authored Chinese dragon head', () => {
     expect(model.root.getObjectByName('antler-far')).toBeDefined();
     expect(model.root.getObjectByName('vertical-pupil')).toBeDefined();
     expect(meshes(model.root).length).toBeGreaterThan(120);
+    const skull = model.root.getObjectByName('sculpted-skull') as THREE.Mesh;
+    skull.geometry.computeBoundingBox();
+    const extent = skull.geometry.boundingBox!.getSize(new THREE.Vector3());
+    expect(extent.x).toBeGreaterThan(1.6);
+    expect(extent.z).toBeGreaterThan(2.5);
+    expect(skull.geometry.getAttribute('position').count).toBeGreaterThan(10000);
+    const scales = model.root.getObjectByName('anatomical-scales') as THREE.InstancedMesh;
+    expect(scales.count).toBeGreaterThan(700);
+    expect(model.root.getObjectByName('eye-far')).toBeDefined();
+    expect(model.root.getObjectByName('corneal-shell')).toBeDefined();
+    // Real volume: no 2D extrusion, no face texture, and no billboards.
+    expect(skull.geometry.type).not.toBe('ExtrudeGeometry');
+    expect((skull.material as THREE.MeshStandardMaterial).map).toBeNull();
+    const edgeUse = new Map<string, number>();
+    const triangles = skull.geometry.index!;
+    for (let i = 0; i < triangles.count; i += 3) {
+      const a = triangles.getX(i), b = triangles.getX(i + 1), c = triangles.getX(i + 2);
+      for (const [u, v] of [[a, b], [b, c], [c, a]]) {
+        const key = u < v ? `${u}:${v}` : `${v}:${u}`;
+        edgeUse.set(key, (edgeUse.get(key) || 0) + 1);
+      }
+    }
+    expect(Array.from(edgeUse.values()).every(count => count === 2)).toBe(true);
+    const scaleNormals = scales.geometry.getAttribute('normal');
+    expect(scaleNormals.getZ(0)).toBeGreaterThan(0.5);
     for (const obj of meshes(model.root)) {
       const pos = obj.geometry.getAttribute('position');
       expect(Array.from(pos.array).every(Number.isFinite)).toBe(true);
@@ -48,7 +73,7 @@ describe('authored Chinese dragon head', () => {
     model.update(6.01);
     expect(eye.scale.y).toBeLessThan(0.1);
     model.update(6.2);
-    expect(eye.scale.y).toBe(1);
+    expect(eye.scale.y).toBe(0.88);
     model.dispose();
   });
 

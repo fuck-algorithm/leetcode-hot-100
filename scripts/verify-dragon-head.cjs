@@ -45,6 +45,21 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     const second = await head.screenshot();
     assert(!first.equals(second), 'Visible head must animate');
     await page.screenshot({ path: path.join(output, 'desktop.png') });
+    // Freeze creature time (not camera interaction) by keeping the initial pose
+    // comparison for reduced motion below; drag here checks visible parallax.
+    const bounds = await head.boundingBox();
+    await page.mouse.move(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5);
+    await page.mouse.down();
+    await page.mouse.move(bounds.x + bounds.width * 0.78, bounds.y + bounds.height * 0.5, { steps: 16 });
+    await page.mouse.up();
+    await page.mouse.move(0, 0);
+    await wait(1500);
+    const sideView = await head.screenshot({ path: path.join(output, 'side.png') });
+    assert(!sideView.equals(first), 'Dragging must reveal a different volumetric view');
+    // Return to a front-facing pose for the remaining rendering checks.
+    await page.mouse.move(bounds.x + bounds.width * 0.5, bounds.y + bounds.height * 0.5);
+    await page.mouse.move(0, 0);
+    await wait(1000);
 
     await page.evaluate(() => window.scrollTo(0, 0));
     await wait(500);
@@ -59,7 +74,29 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     const staticFirst = await head.screenshot();
     const drawCount = await page.evaluate(() => window.__headDraws);
     await wait(500);
-    assert(staticFirst.equals(await head.screenshot()), 'Reduced-motion pose must remain static');
+    const staticSecond = await head.screenshot();
+    // Compare decoded pixels: PNG bytes and subpixel compositor edges are not
+    // guaranteed identical across Chromium screenshots of the same static canvas.
+    const changedFraction = await page.evaluate(async (images) => {
+      const pixels = await Promise.all(images.map(src => new Promise(resolve => {
+        const image = new Image();
+        image.onload = () => {
+          const canvas = document.createElement('canvas');
+          canvas.width = image.width;
+          canvas.height = image.height;
+          const context = canvas.getContext('2d');
+          context.drawImage(image, 0, 0);
+          resolve(context.getImageData(0, 0, image.width, image.height).data);
+        };
+        image.src = 'data:image/png;base64,' + src;
+      })));
+      let changed = 0;
+      for (let i = 0; i < pixels[0].length; i += 4) {
+        if (Math.abs(pixels[0][i] - pixels[1][i]) + Math.abs(pixels[0][i + 1] - pixels[1][i + 1]) + Math.abs(pixels[0][i + 2] - pixels[1][i + 2]) > 45) changed++;
+      }
+      return changed / (pixels[0].length / 4);
+    }, [staticFirst.toString('base64'), staticSecond.toString('base64')]);
+    assert(changedFraction < 0.01, 'Reduced-motion pose must remain visually static');
     assert.equal(await page.evaluate(() => window.__headDraws), drawCount, 'Reduced motion must not redraw');
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'no-preference' }]);
     await wait(300);
@@ -101,7 +138,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     assert.equal(await fallbackPage.$eval('.animated-cn-dragon-fallback', el => getComputedStyle(el).visibility), 'visible');
     assert.equal(await fallbackPage.$$eval('.animated-cn-dragon canvas', els => els.length), 0);
     assert.deepEqual(errors, [], 'No uncaught browser errors');
-    console.log('PASS: desktop/mobile rendering, moving whiskers, offscreen pause, reduced motion, context recovery, WebGL fallback.');
+    console.log('PASS: desktop/mobile rendering, draggable volumetric side view, moving whiskers, offscreen pause, reduced motion, context recovery, WebGL fallback.');
     console.log(`Screenshots: ${output}`);
   } finally {
     await browser.close();

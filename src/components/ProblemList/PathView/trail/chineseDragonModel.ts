@@ -1,23 +1,22 @@
 import * as THREE from 'three';
+import { ellipsoidDistance, fieldNormal, sculptSurface, smoothUnion, SculptField } from './dragonSculpt';
 
-/** Authored in code: no downloaded assets, textures or model-loader dependencies. */
+/** Fully volumetric, bilaterally sculpted creature. All detail is authored geometry. */
 export interface ChineseDragonModel {
   root: THREE.Group;
   update: (seconds: number) => void;
   dispose: () => void;
 }
-
 type Point = [number, number, number];
-const vector = (p: Point) => new THREE.Vector3(...p);
+const v = (p: Point) => new THREE.Vector3(...p);
 
-/** A tube tapering to a fine tip; animated whiskers reuse this fixed topology. */
-export function taperedTube(points: Point[], radius: number, segments = 32, sides = 8) {
-  const curve = new THREE.CatmullRomCurve3(points.map(vector));
+export function taperedTube(points: Point[], radius: number, segments = 40, sides = 10) {
+  const curve = new THREE.CatmullRomCurve3(points.map(v));
   const geometry = new THREE.TubeGeometry(curve, segments, radius, sides, false);
   const position = geometry.getAttribute('position');
   for (let i = 0; i <= segments; i++) {
     const center = curve.getPointAt(i / segments);
-    const taper = Math.max(0.015, Math.pow(1 - i / segments, 0.75));
+    const taper = Math.max(0.008, Math.pow(1 - i / segments, 0.72));
     for (let j = 0; j <= sides; j++) {
       const index = i * (sides + 1) + j;
       const p = new THREE.Vector3().fromBufferAttribute(position, index);
@@ -29,222 +28,383 @@ export function taperedTube(points: Point[], radius: number, segments = 32, side
   return geometry;
 }
 
+/** Fused cranium, brow, cheek and muzzle, with excavated eye sockets/nostrils. */
+export const dragonSkullField: SculptField = (x, y, z) => {
+  const e = (cx: number, cy: number, cz: number, rx: number, ry: number, rz: number) =>
+    ellipsoidDistance(x, y, z, cx, cy, cz, rx, ry, rz);
+  let d = e(0, 0.68, -0.08, 0.82, 0.92, 0.77);
+  d = smoothUnion(d, e(0, 0.22, 0.62, 0.51, 0.51, 0.78), 0.27);
+  d = smoothUnion(d, e(0, -0.02, 1.17, 0.56, 0.31, 0.78), 0.22);
+  d = smoothUnion(d, e(0, 0.09, 1.73, 0.62, 0.28, 0.3), 0.16);
+  for (const side of [-1, 1]) {
+    d = smoothUnion(d, e(side * 0.65, 0.14, 0.25, 0.36, 0.48, 0.49), 0.23);
+    d = smoothUnion(d, e(side * 0.59, 0.92, 0.54, 0.4, 0.21, 0.34), 0.18);
+    d = smoothUnion(d, e(side * 0.47, -0.1, 1.29, 0.22, 0.22, 0.47), 0.14);
+    // Orbital recess, not a dark disc pasted onto a planar skull.
+    d = Math.max(d, -e(side * 0.67, 0.65, 0.66, 0.25, 0.19, 0.26));
+    d = Math.max(d, -e(side * 0.36, 0.22, 1.88, 0.135, 0.11, 0.2));
+  }
+  return d;
+};
+
+const jawField: SculptField = (x, y, z) => {
+  let d = ellipsoidDistance(x, y, z, 0, -0.23, 0.85, 0.52, 0.22, 0.96);
+  d = smoothUnion(d, ellipsoidDistance(x, y, z, 0, -0.23, 1.53, 0.56, 0.25, 0.36), 0.16);
+  for (const s of [-1, 1]) {
+    d = smoothUnion(d, ellipsoidDistance(x, y, z, s * 0.53, 0.02, 0.18, 0.22, 0.38, 0.42), 0.18);
+  }
+  return d;
+};
+
+/** Curved overlapping shield, not an extruded 2D badge. +Z is the surface normal. */
+function scaleGeometry() {
+  const p: number[] = [0, 0, 0.11], index: number[] = [];
+  const n = 12;
+  for (let ring = 1; ring <= 3; ring++) {
+    const r = ring / 3;
+    for (let i = 0; i < n; i++) {
+      const a = i / n * Math.PI * 2;
+      const y = Math.cos(a);
+      p.push(Math.sin(a) * (0.8 + y * 0.15) * r, y * r, 0.11 * (1 - r * r) + 0.025 * Math.sin(a * 2));
+    }
+  }
+  for (let i = 0; i < n; i++) index.push(0, 1 + i, 1 + (i + 1) % n);
+  for (let ring = 0; ring < 2; ring++) for (let i = 0; i < n; i++) {
+    const a = 1 + ring * n + i, b = 1 + ring * n + (i + 1) % n;
+    index.push(a, a + n, b, b, a + n, b + n);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  // The ring runs clockwise when viewed from +Z; reverse its winding.
+  for (let i = 0; i < index.length; i += 3) [index[i + 1], index[i + 2]] = [index[i + 2], index[i + 1]];
+  g.setIndex(index);
+  g.computeVertexNormals();
+  return g;
+}
+
 export function createChineseDragonModel(completed: boolean): ChineseDragonModel {
   const root = new THREE.Group();
-  root.name = 'procedural-chinese-dragon';
-  const materials: THREE.MeshStandardMaterial[] = [];
-  const material = (color: string, metalness = 0.25, roughness = 0.42) => {
-    const m = new THREE.MeshStandardMaterial({ color, metalness, roughness });
+  root.name = 'sculpted-chinese-dragon';
+  const head = new THREE.Group();
+  head.name = 'living-head';
+  root.add(head);
+  const materials: THREE.Material[] = [];
+  const material = (color: string, roughness = 0.48, metalness = 0.12) => {
+    const m = new THREE.MeshPhysicalMaterial({ color, roughness, metalness, clearcoat: 0.12, clearcoatRoughness: 0.4 });
     materials.push(m);
     return m;
   };
-  const gold = material(completed ? '#8fc84a' : '#d9a230', 0.48);
-  const lightGold = material(completed ? '#c3e87a' : '#f4cf71', 0.4);
-  const darkGold = material(completed ? '#416521' : '#895018', 0.35);
-  const maneGold = material(completed ? '#648d2f' : '#ac6b20', 0.42);
-  const ivory = material('#f3dfac', 0.12, 0.32);
-  const hornDark = material('#a78448', 0.2);
-  const mouth = material('#300f13', 0, 0.9);
-  const gums = material('#873d35', 0, 0.7);
-  const tongue = material('#be6260', 0, 0.58);
-  const black = material('#170d08', 0.05, 0.28);
-  const iris = material(completed ? '#d4f76b' : '#ffb62c', 0.35, 0.2);
-  iris.emissive.set(completed ? '#739b1b' : '#b45a08');
-  iris.emissiveIntensity = 0.25;
-  const glint = material('#fff9dc', 0, 0.12);
-  const sphere = new THREE.SphereGeometry(1, 24, 16);
-
-  const mesh = (geometry: THREE.BufferGeometry, mat: THREE.Material, name: string, parent = root) => {
-    const obj = new THREE.Mesh(geometry, mat);
-    obj.name = name;
-    parent.add(obj);
-    return obj;
+  const skin = material(completed ? '#728652' : '#9a763c', 0.63, 0.07);
+  const scaleMat = material(completed ? '#93ab58' : '#b69a62', 0.57, 0.1);
+  scaleMat.color.set('#ffffff');
+  scaleMat.side = THREE.DoubleSide;
+  const ridge = material(completed ? '#b7c57c' : '#bfa46e', 0.6, 0.08);
+  const crease = material(completed ? '#344c26' : '#513a24', 0.75, 0);
+  const horn = material('#c8b78e', 0.48, 0.05);
+  const hornTip = material('#74604b', 0.56, 0.03);
+  const maneMat = material(completed ? '#697650' : '#766045', 0.76, 0.05);
+  const maneLight = material(completed ? '#a2aa79' : '#ad956e', 0.72, 0.05);
+  const tooth = material('#e7d7b4', 0.27, 0.02);
+  const oral = material('#24181a', 0.86, 0);
+  const gum = material('#71413a', 0.5, 0);
+  const tongueMat = material('#a06960', 0.47, 0);
+  const eyeWhite = material('#211c13', 0.25, 0);
+  const iris = material('#aa8138', 0.36, 0.05);
+  const pupil = material('#070a08', 0.15, 0);
+  const cornea = new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.23, roughness: 0.06, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false });
+  materials.push(cornea);
+  const sphere = new THREE.SphereGeometry(1, 28, 20);
+  const mesh = (g: THREE.BufferGeometry, m: THREE.Material, name: string, parent: THREE.Object3D = head) => {
+    const o = new THREE.Mesh(g, m);
+    o.name = name;
+    o.castShadow = true;
+    o.receiveShadow = true;
+    parent.add(o);
+    return o;
   };
-  const ellipsoid = (name: string, p: Point, scale: Point, mat: THREE.Material, parent = root) => {
-    const obj = mesh(sphere, mat, name, parent);
-    obj.position.set(...p);
-    obj.scale.set(...scale);
-    return obj;
+  const ellipsoid = (name: string, p: Point, size: Point, m: THREE.Material, parent: THREE.Object3D = head) => {
+    const o = mesh(sphere, m, name, parent);
+    o.position.set(...p);
+    o.scale.set(...size);
+    return o;
   };
-  const strand = (name: string, points: Point[], radius: number, mat: THREE.Material, parent = root) =>
-    mesh(taperedTube(points, radius), mat, name, parent);
+  const strand = (name: string, pts: Point[], r: number, m: THREE.Material, parent: THREE.Object3D = head, segments = 40, sides = 10) =>
+    mesh(taperedTube(pts, r, segments, sides), m, name, parent);
+  const sculpt = (field: SculptField, min: Point, max: Point, resolution: number, name: string, parent: THREE.Object3D = head) => {
+    const geometry = sculptSurface(field, v(min), v(max), resolution);
+    // Geometric pores and soft skin variation; no image cards or face textures.
+    const pos = geometry.getAttribute('position');
+    const normals = geometry.getAttribute('normal');
+    const colors: number[] = [];
+    for (let i = 0; i < pos.count; i++) {
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const grain = Math.sin(x * 87 + Math.sin(z * 53)) * Math.sin(y * 79 + z * 47);
+      const amount = 0.0025 * grain;
+      pos.setXYZ(i, x + normals.getX(i) * amount, y + normals.getY(i) * amount, z + normals.getZ(i) * amount);
+      const c = new THREE.Color(completed ? '#839765' : '#b08a45');
+      c.multiplyScalar(0.93 + grain * 0.035 + 0.06 * Math.sin(x * 9 + y * 5 + z * 12));
+      colors.push(c.r, c.g, c.b);
+    }
+    geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const mat = skin.clone();
+    mat.color.set('#ffffff');
+    mat.vertexColors = true;
+    materials.push(mat);
+    return mesh(geometry, mat, name, parent);
+  };
+  sculpt(dragonSkullField, [-1.2, -0.5, -1.1], [1.2, 1.8, 2.16], 72, 'sculpted-skull');
 
-  // The neck enters at the top centre, exactly where the learning-path spine ends.
-  const neckCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0, 3.15, -0.28), new THREE.Vector3(0.12, 2.25, -0.25),
-    new THREE.Vector3(0.47, 1.58, -0.18), new THREE.Vector3(0.7, 0.88, -0.1),
-  ]);
-  mesh(new THREE.TubeGeometry(neckCurve, 36, 0.25, 16, false), gold, 'neck');
-  for (let i = 0; i < 7; i++) {
-    strand(`neck-plate-${i}`, [[0.07 + i * 0.07, 2.23 - i * 0.19, 0.04], [0.24 + i * 0.07, 2.18 - i * 0.19, 0.1], [0.36 + i * 0.07, 2.11 - i * 0.19, 0.02]], 0.025, lightGold);
+  // A curved muscular neck: it stays attached while the head subtly breathes.
+  const neckCurve = new THREE.CatmullRomCurve3([v([0.32, 4.6, -0.72]), v([-0.17, 2.65, -0.83]), v([0.16, 1.65, -0.73]), v([0, 0.4, -0.42])]);
+  const neckGeo = new THREE.TubeGeometry(neckCurve, 60, 1, 28, false);
+  const neckPositions = neckGeo.getAttribute('position');
+  for (let i = 0; i <= 60; i++) {
+    const t = i / 60;
+    const center = neckCurve.getPointAt(t);
+    const radius = 0.23 + 0.41 * Math.pow(t, 1.3);
+    for (let j = 0; j <= 28; j++) {
+      const index = i * 29 + j;
+      const p = new THREE.Vector3().fromBufferAttribute(neckPositions, index).sub(center).multiplyScalar(radius).add(center);
+      neckPositions.setXYZ(index, p.x, p.y, p.z);
+    }
   }
-
-  // Layered swept mane, with individual raised filaments rather than flat triangles.
+  neckGeo.computeVertexNormals();
+  mesh(neckGeo, skin, 'neck', root);
   for (let i = 0; i < 13; i++) {
-    const y = 1.32 - i * 0.17;
-    const x = 0.68 + Math.sin(i * 0.3) * 0.15;
-    const tipX = 1.48 + 0.23 * Math.sin(i * 1.7);
-    const pts: Point[] = [[x, y, -0.12], [1.22, y + 0.1, 0], [tipX, y + 0.34, 0.05], [tipX + 0.1, y + 0.65, 0.02]];
-    strand(`mane-${i}`, pts, 0.19, i % 3 === 0 ? lightGold : maneGold);
-    strand(`mane-fibre-${i}`, pts.map(([px, py, pz]) => [px - 0.025, py + 0.02, pz + 0.14]), 0.028, lightGold);
+    const t = 0.12 + i * 0.057;
+    const p = neckCurve.getPointAt(t);
+    const r = 0.23 + 0.41 * Math.pow(t, 1.3);
+    strand('neck-fold', [[p.x - r * 0.85, p.y, p.z + r * 0.48], [p.x, p.y - 0.05, p.z + r], [p.x + r * 0.85, p.y, p.z + r * 0.48]], 0.018, ridge, root);
   }
 
-  // Paired antlers: thick curved main beams, two branches, and ridged roots.
-  for (const far of [true, false]) {
-    const x = far ? 0.57 : 0.02;
-    const z = far ? -0.35 : 0.28;
-    const side = far ? 1 : -1;
-    strand(`antler-${far ? 'far' : 'near'}`, [[x, 1.15, z], [x + side * 0.22, 1.66, z], [x + side * 0.62, 1.99, z - 0.06], [x + side * 0.82, 2.39, z - 0.1]], 0.15, ivory);
-    strand('antler-branch', [[x + side * 0.25, 1.7, z], [x + side * 0.08, 1.99, z], [x + side * 0.16, 2.26, z]], 0.092, ivory);
-    strand('antler-outer-prong', [[x + side * 0.57, 1.96, z], [x + side * 0.91, 2.02, z], [x + side * 1.05, 2.22, z]], 0.075, ivory);
+  // Antlers are asymmetric, ridged bone and branching in all three dimensions.
+  for (const s of [-1, 1]) {
+    const pts: Point[] = [[s * 0.6, 1.25, -0.25], [s * 0.88, 1.77, -0.5], [s * 1.18, 2.16, -0.73], [s * 1.37, 2.56, -0.91], [s * 1.27, 2.9, -1.02]];
+    const antler = strand(`antler-${s < 0 ? 'near' : 'far'}`, pts, 0.17, horn, head, 64, 14);
+    const pos = antler.geometry.getAttribute('position');
+    for (let i = 0; i < pos.count; i++) {
+      const phase = i % 15 / 14 * Math.PI * 2;
+      const amount = Math.sin(phase * 7 + Math.floor(i / 15) * 0.15) * 0.007;
+      pos.setX(i, pos.getX(i) + amount);
+      pos.setZ(i, pos.getZ(i) + amount * 0.7);
+    }
+    antler.geometry.computeVertexNormals();
+    strand('antler-forward-prong', [[s * 0.86, 1.73, -0.45], [s * 0.67, 2.08, -0.1], [s * 0.73, 2.43, 0.12]], 0.1, horn);
+    strand('antler-outer-prong', [[s * 1.13, 2.1, -0.7], [s * 1.56, 2.2, -0.52], [s * 1.76, 2.52, -0.43]], 0.085, horn);
+    strand('antler-dark-tip', [[s * 1.37, 2.56, -0.91], [s * 1.35, 2.75, -0.97], [s * 1.27, 2.9, -1.02]], 0.043, hornTip);
+    ellipsoid('horn-root', [s * 0.6, 1.28, -0.25], [0.23, 0.16, 0.23], skin);
+  }
+
+  // Recessed eyes on BOTH sides, with radial iris fibres and a wet corneal surface.
+  const eyes: THREE.Group[] = [];
+  const eyelids: THREE.Mesh[] = [];
+  for (const s of [-1, 1]) {
+    const eye = new THREE.Group();
+    eye.name = s < 0 ? 'eye' : 'eye-far';
+    eye.position.set(s * 0.65, 0.65, 0.66);
+    eye.scale.setScalar(0.88);
+    eye.rotation.y = s * 0.62;
+    head.add(eye);
+    eyes.push(eye);
+    ellipsoid('eye-globe', [0, 0, 0], [0.225, 0.195, 0.18], eyeWhite, eye);
+    ellipsoid('eye-iris', [0, 0, 0.152], [0.137, 0.137, 0.035], iris, eye);
+    ellipsoid('vertical-pupil', [0, 0, 0.185], [0.018, 0.119, 0.01], pupil, eye);
+    const fibreGeo = new THREE.BufferGeometry();
+    const fibres: number[] = [];
+    for (let i = 0; i < 70; i++) {
+      const a = i / 70 * Math.PI * 2;
+      fibres.push(Math.sin(a) * 0.06, Math.cos(a) * 0.075, 0.187, Math.sin(a + 0.05) * 0.143, Math.cos(a + 0.05) * 0.14, 0.17);
+    }
+    fibreGeo.setAttribute('position', new THREE.Float32BufferAttribute(fibres, 3));
+    const fibreMat = new THREE.LineBasicMaterial({ color: '#62451c', transparent: true, opacity: 0.65 });
+    materials.push(fibreMat);
+    eye.add(new THREE.LineSegments(fibreGeo, fibreMat));
+    ellipsoid('corneal-shell', [0, 0, 0.142], [0.15, 0.148, 0.068], cornea, eye).castShadow = false;
+    const lid = ellipsoid('nictitating-eyelid', [0, 0.22, 0.09], [0.235, 0.02, 0.13], skin, eye);
+    eyelids.push(lid);
+    strand('upper-orbital-lid', [[-0.24, 0.01, 0], [-0.14, 0.13, 0.14], [0.09, 0.15, 0.14], [0.24, 0.07, 0]], 0.057, skin, eye);
+    strand('lower-eyelid', [[-0.23, 0, 0], [-0.12, -0.15, 0.12], [0.1, -0.15, 0.12], [0.23, 0, 0]], 0.042, ridge, eye);
+    strand('brow-bone', [[s * 0.27, 0.8, 0.9], [s * 0.59, 0.99, 0.87], [s * 0.9, 1.03, 0.55], [s * 1.05, 1.27, 0.07]], 0.075, skin);
     for (let j = 0; j < 4; j++) {
-      const ring = mesh(new THREE.TorusGeometry(0.13 - j * 0.012, 0.018, 6, 16), hornDark, 'antler-root-ring');
-      ring.rotation.x = Math.PI / 2;
-      ring.position.set(x + side * j * 0.025, 1.26 + j * 0.07, z);
+      strand('brow-crease', [[s * (0.3 + j * 0.11), 1.04 + j * 0.025, 0.78 - j * 0.06], [s * (0.4 + j * 0.12), 1.21, 0.66 - j * 0.08], [s * (0.48 + j * 0.12), 1.35, 0.39 - j * 0.05]], 0.011, crease);
+    }
+    ellipsoid('nostril-depth', [s * 0.36, 0.22, 1.83], [0.106, 0.075, 0.09], oral);
+    strand('nostril-rim', [[s * 0.22, 0.2, 1.96], [s * 0.3, 0.32, 1.95], [s * 0.45, 0.29, 1.89], [s * 0.49, 0.2, 1.84]], 0.035, ridge);
+    for (let j = 0; j < 3; j++) {
+      strand('muzzle-wrinkle', [[s * (0.27 + j * 0.1), 0.16, 1.52 - j * 0.12], [s * (0.35 + j * 0.1), 0.23, 1.49 - j * 0.12], [s * (0.4 + j * 0.1), 0.24, 1.38 - j * 0.12]], 0.012, crease);
     }
   }
 
-  // Bevelled sculpted profile: raised forehead, sloping bridge, short upturned nose.
-  const profile = new THREE.Shape();
-  profile.moveTo(-1.32, -0.42);
-  profile.bezierCurveTo(-1.42, -0.1, -1.27, 0.16, -1.03, 0.22);
-  profile.bezierCurveTo(-0.84, 0.35, -0.63, 0.64, -0.51, 0.91);
-  profile.bezierCurveTo(-0.4, 1.4, 0.04, 1.56, 0.47, 1.31);
-  profile.bezierCurveTo(0.94, 1.11, 1.07, 0.51, 0.99, 0.06);
-  profile.bezierCurveTo(0.94, -0.19, 0.86, -0.27, 0.68, -0.3);
-  profile.bezierCurveTo(0.02, -0.38, -0.74, -0.58, -1.32, -0.42);
-  const skull = mesh(new THREE.ExtrudeGeometry(profile, { depth: 0.5, bevelEnabled: true, bevelSize: 0.16, bevelThickness: 0.18, bevelSegments: 4, steps: 1, curveSegments: 20 }), gold, 'sculpted-skull');
-  skull.position.z = -0.25;
-  // Sculpt the front plane into a domed forehead/bridge, rather than a flat plaque.
-  const skullPositions = skull.geometry.getAttribute('position');
-  for (let i = 0; i < skullPositions.count; i++) {
-    const x = skullPositions.getX(i);
-    const y = skullPositions.getY(i);
-    const z = skullPositions.getZ(i);
-    if (z > 0.25) {
-      const dome = Math.exp(-((x - 0.12) ** 2 / 0.65 + (y - 0.65) ** 2 / 0.65));
-      skullPositions.setZ(i, z + dome * 0.2);
-    }
-  }
-  skull.geometry.computeVertexNormals();
-  ellipsoid('cheek-muscle', [0.68, 0.06, 0.35], [0.31, 0.38, 0.17], gold);
-  ellipsoid('nose-pad', [-1.22, -0.16, 0.26], [0.25, 0.25, 0.25], lightGold);
-  const nostril = ellipsoid('nostril', [-1.28, -0.13, 0.485], [0.095, 0.057, 0.022], black);
-  nostril.rotation.z = 0.45;
-  strand('nose-fold', [[-1.41, -0.04, 0.44], [-1.29, 0.055, 0.49], [-1.13, -0.025, 0.47]], 0.035, darkGold);
-
-  ellipsoid('mouth-cavity', [-0.23, -0.64, 0.02], [1.05, 0.48, 0.32], mouth);
-  strand('upper-gum', [[-1.26, -0.45, 0.32], [-0.55, -0.48, 0.36], [0.22, -0.31, 0.36], [0.76, -0.4, 0.3]], 0.075, gums);
+  // Jaw is a separate volumetric sculpture, hinged at the skull, with a deep mouth.
+  ellipsoid('mouth-cavity', [0, -0.43, 0.85], [0.53, 0.27, 0.96], oral);
   const jaw = new THREE.Group();
   jaw.name = 'breathing-jaw';
-  jaw.position.set(0.78, -0.44, 0);
-  root.add(jaw);
-  const jawShape = new THREE.Shape();
-  jawShape.moveTo(-1.92, -0.58);
-  jawShape.bezierCurveTo(-1.38, -0.68, -0.65, -0.65, -0.03, -0.28);
-  jawShape.bezierCurveTo(-0.05, -0.69, -0.47, -0.98, -1.16, -1.02);
-  jawShape.bezierCurveTo(-1.64, -1.06, -1.96, -0.87, -1.92, -0.58);
-  const lowerJaw = mesh(new THREE.ExtrudeGeometry(jawShape, {
-    depth: 0.38, bevelEnabled: true, bevelSize: 0.09,
-    bevelThickness: 0.12, bevelSegments: 3, curveSegments: 14,
-  }), gold, 'lower-jaw', jaw);
-  lowerJaw.position.z = -0.17;
-  strand('jaw-ridge', [[-1.87, -0.82, 0.34], [-1.5, -0.96, 0.36], [-0.82, -0.91, 0.35], [-0.22, -0.57, 0.29]], 0.035, lightGold, jaw);
-  ellipsoid('tongue', [-1.02, -0.49, 0.28], [0.62, 0.095, 0.14], tongue, jaw);
-  strand('tongue-groove', [[-1.55, -0.46, 0.37], [-1.18, -0.43, 0.4], [-0.75, -0.45, 0.39]], 0.013, gums, jaw);
-  for (let i = 0; i < 7; i++) {
-    const x = -1.1 + i * 0.25;
-    const y = -0.46 + i * 0.025;
-    const length = i === 0 ? 0.46 : 0.21 + (i % 2) * 0.06;
-    strand(`upper-tooth-${i}`, [[x, y, 0.4], [x - 0.02, y - length * 0.6, 0.43], [x + 0.065, y - length, 0.43]], i === 0 ? 0.095 : 0.058, ivory);
-    strand(`lower-tooth-${i}`, [[x - 0.7, -0.59, 0.38], [x - 0.73, -0.46, 0.4], [x - 0.7, -0.35, 0.4]], 0.05, ivory, jaw);
+  jaw.position.set(0, -0.45, 0);
+  head.add(jaw);
+  sculpt(jawField, [-0.88, -0.6, -0.4], [0.88, 0.55, 2.02], 48, 'lower-jaw', jaw);
+  ellipsoid('tongue', [0, -0.01, 1.03], [0.33, 0.09, 0.7], tongueMat, jaw);
+  strand('tongue-groove', [[0, 0.08, 0.5], [0, 0.08, 1.1], [0, 0.055, 1.62]], 0.009, gum, jaw);
+  for (const s of [-1, 1]) {
+    strand('upper-gum', [[s * 0.36, -0.19, 1.83], [s * 0.48, -0.25, 1.35], [s * 0.48, -0.25, 0.65], [s * 0.48, -0.17, 0.18]], 0.065, gum);
+    strand('upper-lip', [[0, -0.16, 1.99], [s * 0.47, -0.18, 1.79], [s * 0.58, -0.19, 1.02], [s * 0.66, -0.08, 0.29]], 0.06, skin);
+    strand('lower-gum', [[s * 0.38, -0.02, 1.73], [s * 0.43, 0.02, 1.03], [s * 0.43, 0.08, 0.28]], 0.055, gum, jaw);
+    for (let i = 0; i < 9; i++) {
+      const z = 1.71 - i * 0.17;
+      const x = s * (0.38 + Math.sin(i / 8 * Math.PI) * 0.08);
+      const length = i === 1 ? 0.38 : 0.15 + 0.06 * Math.sin(i * 2.3);
+      strand(`upper-tooth-${s}-${i}`, [[x, -0.22, z], [x * 0.96, -0.22 - length * 0.65, z + 0.02], [x * 0.9, -0.22 - length, z - 0.045]], i === 1 ? 0.067 : 0.04, tooth, head, 18, 9);
+      strand(`lower-tooth-${s}-${i}`, [[x, -0.02, z], [x * 0.95, 0.08, z], [x * 0.9, 0.17, z - 0.03]], 0.032, tooth, jaw, 18, 8);
+    }
   }
-  strand('upper-lip', [[-1.4, -0.4, 0.46], [-0.96, -0.45, 0.49], [-0.23, -0.36, 0.48], [0.69, -0.27, 0.44]], 0.065, lightGold);
 
-  // Small overlapping raised scales on forehead and cheek, following the bone planes.
-  const scaleShape = new THREE.Shape();
-  scaleShape.moveTo(-1, 0.3);
-  scaleShape.quadraticCurveTo(-0.85, 1, 0, 0.95);
-  scaleShape.quadraticCurveTo(0.85, 1, 1, 0.3);
-  scaleShape.quadraticCurveTo(0.72, -0.6, 0, -1);
-  scaleShape.quadraticCurveTo(-0.72, -0.6, -1, 0.3);
-  const scaleGeo = new THREE.ExtrudeGeometry(scaleShape, {
-    depth: 0.15, bevelEnabled: true, bevelSize: 0.1,
-    bevelThickness: 0.12, bevelSegments: 2, curveSegments: 6,
+  // Thousands of true overlapping scales follow the SDF's normals around the skull.
+  const scaleGeo = scaleGeometry();
+
+  const transforms: THREE.Matrix4[] = [];
+  const scaleColors: THREE.Color[] = [];
+  const dummy = new THREE.Object3D();
+  const addScale = (origin: THREE.Vector3, direction: THREE.Vector3, size: number, seed: number) => {
+    const p = origin.clone();
+    let hit = false;
+    for (let i = 0; i < 110; i++) {
+      const distance = dragonSkullField(p.x, p.y, p.z);
+      if (distance < 0.001) { hit = true; break; }
+      p.addScaledVector(direction, Math.max(0.003, distance * 0.65));
+      if (p.distanceToSquared(origin) > 20) break;
+    }
+    if (!hit) return;
+    // Leave mobile lips, nose and orbital skin exposed. No scales over the eyes.
+    if ((Math.abs(p.x) > 0.43 && Math.abs(p.x) < 0.93 && Math.abs(p.y - 0.65) < 0.28 && p.z > 0.4) || (p.z > 1.58) || p.y < -0.15) return;
+    const normal = fieldNormal(dragonSkullField, p);
+    dummy.position.copy(p).addScaledVector(normal, 0.003);
+    dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    dummy.rotateZ(Math.sin(seed * 9.13) * 0.15);
+    dummy.scale.set(size, size * 1.16, size * 0.3);
+    dummy.updateMatrix();
+    transforms.push(dummy.matrix.clone());
+    const c = new THREE.Color(completed ? '#9bad68' : '#bb9958');
+    c.multiplyScalar(0.87 + (Math.sin(seed * 78.23) + 1) * 0.07);
+    scaleColors.push(c);
+  };
+  for (let row = 0; row < 24; row++) for (let col = 0; col < 23; col++) {
+    const x = -0.99 + col * 0.087 + (row % 2) * 0.043;
+    const y = -0.08 + row * 0.073;
+    addScale(new THREE.Vector3(x, y, 3), new THREE.Vector3(0, 0, -1), 0.052 + row * 0.0007, row * 23 + col);
+  }
+  for (const s of [-1, 1]) for (let row = 0; row < 20; row++) for (let col = 0; col < 22; col++) {
+    const y = -0.07 + row * 0.078;
+    const z = -0.75 + col * 0.11 + (row % 2) * 0.055;
+    addScale(new THREE.Vector3(s * 2, y, z), new THREE.Vector3(-s, 0, 0), 0.054, row * 47 + col);
+  }
+  const scales = new THREE.InstancedMesh(scaleGeo, scaleMat, transforms.length);
+  scales.name = 'anatomical-scales';
+  transforms.forEach((matrix, i) => { scales.setMatrixAt(i, matrix); scales.setColorAt(i, scaleColors[i]); });
+  scales.castShadow = false;
+  scales.receiveShadow = true;
+  head.add(scales);
+
+  const neckScales = new THREE.InstancedMesh(scaleGeo, scaleMat, 720);
+  neckScales.name = 'neck-scales';
+  for (let row = 0; row < 40; row++) for (let col = 0; col < 18; col++) {
+    const t = 0.12 + row / 40 * 0.84;
+    const center = neckCurve.getPointAt(t);
+    const radius = 0.23 + 0.41 * Math.pow(t, 1.3);
+    const angle = (col / 18 + (row % 2) / 36) * Math.PI * 2;
+    const normal = new THREE.Vector3(Math.sin(angle), 0, Math.cos(angle));
+    dummy.position.copy(center).addScaledVector(normal, radius);
+    dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
+    dummy.scale.set(0.05 + t * 0.025, 0.075, 0.025);
+    dummy.updateMatrix();
+    neckScales.setMatrixAt(row * 18 + col, dummy.matrix);
+    neckScales.setColorAt(row * 18 + col, new THREE.Color(completed ? '#92a368' : '#b99a5c'));
+  }
+  neckScales.castShadow = false;
+  neckScales.receiveShadow = true;
+  root.add(neckScales);
+
+  // Flowing mane: curved, irregular locks with fine cylindrical hair filaments.
+  const maneLocks: { obj: THREE.Mesh; phase: number }[] = [];
+  const hairBatches: THREE.BufferGeometry[][] = [[], []];
+  for (const s of [-1, 1]) {
+    for (let i = 0; i < 23; i++) {
+      const y = 1.36 - i * 0.083 + Math.sin(i * 4.7) * 0.034;
+      const spread = 0.95 + Math.sin(i * 1.73) * 0.2;
+      const pts: Point[] = [[s * 0.69, y, -0.3], [s * spread, y - 0.09, -0.64], [s * (spread + 0.17), y + 0.04 + Math.sin(i) * 0.09, -1.03], [s * (spread + 0.13), y + 0.32 + Math.sin(i * 2.7) * 0.2, -1.47 - Math.sin(i) * 0.13]];
+      const lock = strand(`mane-${s}-${i}`, pts, 0.062 + (i % 3) * 0.009, maneMat);
+      maneLocks.push({ obj: lock, phase: i * 0.6 + s });
+      for (let j = 0; j < 5; j++) {
+        const offset = (j - 2) * 0.022;
+        const hair = taperedTube(pts.map(([x, py, z]) => [x + s * 0.018, py + offset, z + 0.065]), 0.009 + (j % 2) * 0.003, 30, 6);
+        hairBatches[j % 2].push(hair);
+      }
+    }
+  }
+  hairBatches.forEach((batch, i) => {
+    const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+    for (const geometry of batch) {
+      const offset = positions.length / 3;
+      positions.push(...Array.from(geometry.getAttribute('position').array));
+      normals.push(...Array.from(geometry.getAttribute('normal').array));
+      indices.push(...Array.from(geometry.index!.array).map(index => index + offset));
+      geometry.dispose();
+    }
+    const merged = new THREE.BufferGeometry();
+    merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    merged.setIndex(indices);
+    const hair = mesh(merged, i ? maneMat : maneLight, 'mane-hair-batch');
+    hair.castShadow = false;
+    hair.receiveShadow = false;
   });
-  for (let row = 0; row < 4; row++) {
-    for (let col = 0; col < 5; col++) {
-      const x = -0.35 + col * 0.22 + (row % 2) * 0.09;
-      const y = 1.12 - row * 0.16;
-      const s = mesh(scaleGeo, (row + col) % 3 === 0 ? lightGold : gold, 'forehead-scale');
-      s.position.set(x, y, 0.48 + 0.09 * Math.exp(-((x - 0.12) ** 2 + (y - 0.65) ** 2) / 0.5));
-      s.scale.set(0.1, 0.082, 0.12);
-      s.rotation.z = -0.25;
-    }
-  }
-  for (let row = 0; row < 4; row++) {
-    for (let col = 0; col < 3; col++) {
-      const s = mesh(scaleGeo, col % 2 ? lightGold : gold, 'cheek-scale');
-      s.position.set(0.58 + col * 0.14 + (row % 2) * 0.04, 0.31 - row * 0.14, 0.5 + (col === 1 ? 0.04 : 0));
-      s.scale.set(0.074, 0.07, 0.12);
-      s.rotation.z = -0.4;
-    }
+  for (const s of [-1, 1]) {
+    const ear = ellipsoid('ear-cartilage', [s * 0.89, 0.8, -0.37], [0.18, 0.29, 0.12], skin);
+    ear.rotation.z = -s * 0.55;
+    const inner = ellipsoid('ear-interior', [s * 0.99, 0.84, -0.24], [0.07, 0.18, 0.03], crease);
+    inner.rotation.z = -s * 0.55;
+    strand('cheek-horn', [[s * 0.77, -0.06, 0.1], [s * 1.02, -0.05, -0.08], [s * 1.17, 0.12, -0.29]], 0.09, horn);
   }
 
-  strand('bridge-ridge', [[-1.05, 0.16, 0.45], [-0.79, 0.31, 0.5], [-0.54, 0.56, 0.51], [-0.43, 0.85, 0.5]], 0.035, lightGold);
-  strand('cheek-fold', [[0.36, 0.21, 0.57], [0.44, 0.08, 0.58], [0.4, -0.08, 0.55]], 0.022, darkGold);
-  for (let i = 0; i < 6; i++) {
-    const s = mesh(scaleGeo, i % 2 ? gold : lightGold, 'muzzle-scale');
-    s.position.set(-0.92 + i * 0.18, -0.22 + i * 0.03, 0.46);
-    s.scale.set(0.063, 0.049, 0.08);
-    s.rotation.z = -0.18;
+  // Forehead crest and whisker follicles break up the polished toy-like silhouette.
+  for (let i = 0; i < 7; i++) {
+    strand('crown-crest', [[0, 1.43 - i * 0.045, 0.1 - i * 0.15], [0, 1.66, -i * 0.16], [0, 1.79, -0.2 - i * 0.15]], 0.09, ridge);
   }
 
-  // Recessed eye, amber iris, vertical pupil and a heavy swept brow.
-  const eye = new THREE.Group();
-  eye.name = 'eye';
-  eye.position.set(0.02, 0.53, 0.51);
-  root.add(eye);
-  ellipsoid('eye-socket', [0, 0, 0], [0.31, 0.21, 0.09], darkGold, eye);
-  ellipsoid('eye-iris', [-0.015, 0, 0.07], [0.205, 0.145, 0.08], iris, eye);
-  ellipsoid('vertical-pupil', [-0.04, 0, 0.143], [0.035, 0.125, 0.018], black, eye);
-  ellipsoid('eye-highlight', [-0.09, 0.055, 0.16], [0.043, 0.028, 0.012], glint, eye);
-  strand('lower-eyelid', [[-0.23, 0.49, 0.59], [0, 0.37, 0.61], [0.25, 0.51, 0.56]], 0.035, lightGold);
-  strand('angry-brow', [[-0.36, 0.52, 0.55], [-0.15, 0.72, 0.63], [0.2, 0.8, 0.57], [0.61, 0.67, 0.45]], 0.12, darkGold);
-  strand('brow-ridge', [[-0.35, 0.61, 0.58], [-0.08, 0.8, 0.62], [0.34, 0.83, 0.51], [0.7, 0.99, 0.38]], 0.055, lightGold);
-
-  // Deform existing whisker vertices with a travelling wave. Roots never move.
   const whiskers: { mesh: THREE.Mesh; rest: Float32Array; phase: number; segments: number; sides: number }[] = [];
-  const addWhisker = (name: string, pts: Point[], radius: number, phase: number, parent = root) => {
-    const segments = 48;
-    const sides = 7;
-    const obj = mesh(taperedTube(pts, radius, segments, sides), ivory, name, parent);
-    obj.frustumCulled = false; // Animated tips can move outside the rest-pose bounds.
+  const addWhisker = (name: string, pts: Point[], radius: number, phase: number, parent: THREE.Object3D = head) => {
+    const segments = 56, sides = 7;
+    const obj = strand(name, pts, radius, maneLight, parent, segments, sides);
+    obj.frustumCulled = false;
     const attr = obj.geometry.getAttribute('position') as THREE.BufferAttribute;
     attr.setUsage(THREE.DynamicDrawUsage);
     whiskers.push({ mesh: obj, rest: new Float32Array(attr.array), phase, segments, sides });
   };
-  addWhisker('whisker-near', [[-1.18, -0.36, 0.57], [-1.78, -0.24, 0.65], [-2.03, -0.61, 0.63], [-1.82, -1.13, 0.57], [-2.1, -1.48, 0.5]], 0.047, 0);
-  addWhisker('whisker-far', [[-1.2, -0.27, -0.17], [-1.73, 0.02, -0.1], [-2.06, 0.2, 0.05], [-2.21, -0.08, 0.15]], 0.035, 1.8);
-  addWhisker('whisker-lower', [[-1.08, -0.42, 0.54], [-1.52, -0.65, 0.6], [-1.57, -1.2, 0.65], [-1.32, -1.53, 0.6]], 0.029, 3.1);
-  for (let i = 0; i < 5; i++) {
-    addWhisker(`beard-${i}`, [[-1.45 + i * 0.15, -0.86, 0.25], [-1.55 + i * 0.18, -1.12, 0.28], [-1.38 + i * 0.18, -1.52 + Math.abs(i - 2) * 0.09, 0.25]], 0.055, i * 0.8, jaw);
+  for (const s of [-1, 1]) {
+    ellipsoid('whisker-follicle', [s * 0.48, -0.08, 1.7], [0.09, 0.075, 0.09], skin);
+    addWhisker(s < 0 ? 'whisker-near' : 'whisker-far', [[s * 0.48, -0.06, 1.72], [s * 1.12, 0.12, 1.85], [s * 1.9, 0.02, 1.57], [s * 2.21, -0.49, 1.27], [s * 2.02, -0.99, 1.04]], 0.034, s === -1 ? 0 : 1.8);
+    addWhisker('whisker-lower', [[s * 0.5, -0.17, 1.57], [s * 1.1, -0.34, 1.72], [s * 1.62, -0.63, 1.53], [s * 1.73, -1.15, 1.22]], 0.019, 3 + s);
+    for (let i = 0; i < 8; i++) {
+      const x = s * (0.06 + i * 0.06);
+      addWhisker(`beard-${s}-${i}`, [[x, -0.37, 1.57 - i * 0.07], [x * 1.2, -0.69, 1.6 - i * 0.05], [x * 1.5, -1.12 - 0.12 * Math.sin(i), 1.25 - i * 0.04]], 0.024, i * 0.7, jaw);
+    }
   }
 
   let disposed = false;
   const update = (seconds: number) => {
     if (disposed) return;
-    jaw.rotation.z = -0.025 + Math.sin(seconds * 1.35) * 0.018;
-    // One brief blink per 6.8 seconds; fixed time input keeps tests deterministic.
+    head.rotation.y = Math.sin(seconds * 0.37) * 0.045;
+    head.rotation.x = Math.sin(seconds * 0.9) * 0.013;
+    jaw.rotation.x = 0.075 + Math.sin(seconds * 1.35) * 0.025;
     const blink = seconds % 6.8;
-    eye.scale.y = blink > 5.9 && blink < 6.12 ? 1 - 0.92 * Math.sin((blink - 5.9) / 0.22 * Math.PI) : 1;
+    const closure = blink > 5.9 && blink < 6.12 ? Math.sin((blink - 5.9) / 0.22 * Math.PI) : 0;
+    eyes.forEach(eye => { eye.scale.y = 0.88 * (1 - closure * 0.92); });
+    eyelids.forEach(lid => { lid.position.y = 0.22 - closure * 0.19; lid.scale.y = 0.02 + closure * 0.17; });
+    maneLocks.forEach(({ obj, phase }) => { obj.rotation.y = Math.sin(seconds * 1.2 + phase) * 0.012; });
     for (const w of whiskers) {
       const attr = w.mesh.geometry.getAttribute('position');
       for (let i = 0; i <= w.segments; i++) {
-        const t = i / w.segments;
-        const weight = t * t;
-        const dy = weight * (0.13 * Math.sin(seconds * 1.9 - t * 4.5 + w.phase) + 0.045 * Math.sin(seconds * 3.1 - t * 7 + w.phase));
-        const dz = weight * 0.1 * Math.sin(seconds * 1.6 - t * 4 + w.phase);
+        const t = i / w.segments, weight = t * t;
+        const dy = weight * (0.14 * Math.sin(seconds * 1.9 - t * 4.5 + w.phase) + 0.045 * Math.sin(seconds * 3.1 - t * 7 + w.phase));
+        const dz = weight * 0.13 * Math.sin(seconds * 1.6 - t * 4 + w.phase);
         for (let j = 0; j <= w.sides; j++) {
           const n = (i * (w.sides + 1) + j) * 3;
           attr.setXYZ(n / 3, w.rest[n], w.rest[n + 1] + dy, w.rest[n + 2] + dz);
@@ -254,16 +414,16 @@ export function createChineseDragonModel(completed: boolean): ChineseDragonModel
       w.mesh.geometry.computeVertexNormals();
     }
   };
-
   return {
-    root,
-    update,
+    root, update,
     dispose: () => {
       if (disposed) return;
       disposed = true;
       const geometries = new Set<THREE.BufferGeometry>();
       root.traverse(obj => {
-        if (obj instanceof THREE.Mesh) geometries.add(obj.geometry);
+        const renderable = obj as THREE.Mesh;
+        if (renderable.geometry) geometries.add(renderable.geometry);
+        if (obj instanceof THREE.InstancedMesh) obj.dispose();
       });
       geometries.forEach(g => g.dispose());
       materials.forEach(m => m.dispose());

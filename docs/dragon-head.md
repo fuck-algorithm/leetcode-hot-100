@@ -1,37 +1,45 @@
 # 程序化中国龙首
 
-## 实现
+## 三维雕塑（非图片、非侧面挤出浮雕）
 
-- `trail/chineseDragonModel.ts`：完全自建的 Three.js 网格，无外部模型、贴图或模型请求。包括挤出颅骨/下颌、分叉鹿角、角根环纹、盾形鳞片、鼻褶、眉骨、竖瞳、牙床、上下牙、舌头、分层鬃毛和长须。
-- `trail/AnimatedChineseDragonHead.tsx`：透明正交画布、暖金主光/冷色补光/轮廓光。桌面 420×420、紧凑模式 300×300；完成状态使用绿色材质。
-- 龙须使用固定拓扑顶点变形，根部权重为零，摆幅向末端递增。动画不重建网格，包括轻微下颌呼吸和周期眨眼。
-- 渲染上限 30fps，像素比上限 1.75。离屏、隐藏标签页或系统减少动态效果时停止循环；减少动态效果保留静态造型。卸载释放几何体、材质、WebGL 上下文和监听器。
-- WebGL 不可用或上下文丢失时显示原 SVG 龙头；上下文恢复后自动切回 3D。
-- 龙身继续使用现有 SVG。移除了原来虽被 CSS 隐藏、却仍会分配整页 WebGL 画布的 `DragonBody3D` 实例。
+- `trail/dragonSculpt.ts`：三维距离场、肌肉平滑融合、挖除眼窝/鼻孔、共享顶点的四面体等值面提取；测试检查闭合流形及法线方向。
+- `trail/chineseDragonModel.ts`：双侧颅骨和独立下颌均为全体积雕塑。包含融合额骨、颧颊、鼻梁、上吻；两侧眼球、虹膜纤维、竖瞳、透明角膜和眼睑；完整双侧牙床、牙齿、舌面和深色口腔；三维分叉骨角、耳廓、颊角和额冠。
+- 头部鳞片按三维曲面法线排列，使用实例化曲面几何；颈部另有 720 片实例化鳞片。无需图片贴图、下载模型或纹理请求。
+- 鬃毛采用不规则弯曲毛束及圆柱发丝，不是透明贴片；细发丝按材质合批，降低 draw calls。
+- `trail/AnimatedChineseDragonHead.tsx`：透视相机、默认四分之三视角、PBR 材质、主光软阴影/冷色补光/轮廓光。鼠标或触摸横向拖拽可检查正面到侧面的真实体积；手机竖向滑动仍可滚页。
+- 桌面 420×420、紧凑模式 300×300；完成状态切换绿色材质。龙身仍为原 SVG，头部不是图片。
+
+## 动画与资源
+
+- 龙须/颌下须按固定拓扑顶点变形，根部权重为零、末端摆幅递增，不在动画中重建网格。
+- 呼吸下颌、缓慢抬头/转头、短暂眨眼、鬃束轻微随风摆动。
+- 上限 30fps、像素比上限 2。离屏或标签页隐藏时停止循环；减少动态效果保留固定相机和静态造型。
+- WebGL 不可用或上下文丢失时显示原 SVG；恢复后自动切回 3D。卸载释放几何、材质、实例数据、阴影贴图、监听器和上下文。
 
 ## 验证
 
 ```sh
-CI=true npm test -- --watchAll=false --runInBand --testPathPattern='chineseDragonModel|DragonBodyLayer|trail/geometry'
-npm run build
+CI=true npm test -- --watchAll=false --runInBand --testPathPattern='chineseDragonModel|dragonSculpt|DragonBodyLayer|trail/geometry'
+CI=true npm run build
 # 先启动 npm start，再执行：
 node scripts/verify-dragon-head.cjs
-# 也可指向按 /leetcode-hot-100/ 前缀部署的生产页面：
+# 或检查按项目目录部署的生产版本：
 DRAGON_URL=http://localhost:3002/leetcode-hot-100/#/path node scripts/verify-dragon-head.cjs
 ```
 
-已运行：46 项龙头模型/龙身龙爪渲染/路径几何测试通过；生产构建成功；开发版及生产版浏览器验证均通过。
-浏览器脚本验证桌面/手机显示、动画帧变化、离屏不绘制、减少动态效果及实时切换、真实 WebGL 上下文丢失/恢复、禁用 WebGL 时 SVG 降级，无未捕获页面错误。
-截图输出：`artifacts/dragon-head/desktop.png`、`artifacts/dragon-head/mobile.png`。
+本轮 47 项模型/闭合曲面/龙身龙爪/路径几何测试通过。测试明确检查颅骨没有 ExtrudeGeometry/脸部图片贴图，具备三维纵深、双侧眼睛、大于 700 片头部曲面鳞片，颅骨每条网格边均属于两个三角面。
+浏览器脚本检查桌面/手机、拖拽侧面、可见动画、离屏暂停、减少动态效果及实时切换、真实上下文丢失/恢复和无 WebGL 降级。截图输出：`desktop.png`、`mobile.png`、`side.png`。
 
-本次新增模块通过独立 TypeScript 与 ESLint 检查。仓库全量 `tsc --noEmit` 仍受既有 TypeScript 4.9 与 fast-check 类型语法不兼容影响；未把全量类型检查或全量测试记为通过。
+模型几何/交互测试通过不代表审美或照片级真实感自动达标。应结合三个视角截图审查骨相、材质、穿插和毛发，而不能只以测试数量交付视觉效果。
 
-## 发布方式
+本次模块通过独立 TypeScript、ESLint 检查。全量 `tsc --noEmit` 仍存在仓库既有 fast-check/TypeScript 兼容问题；未宣称全量类型检查或全量测试通过。
 
-GitHub Pages 使用 GitHub Actions 发布（不是直接推送 gh-pages 分支）。
-将修改推送至 `main` 会触发 `.github/workflows/deploy.yml`，依次安装依赖、运行龙头/龙身/路径测试、构建、上传 Pages 产物并部署。
-发布交付必须等待 build 与 deploy 均成功，再对正式地址执行浏览器验证，不能用本地构建成功代替线上生效。
+## 发布验收
+
+GitHub Pages 使用 GitHub Actions 发布。推送 `main` 会触发 `.github/workflows/deploy.yml`，依次安装依赖、运行龙形相关测试、构建、上传产物并部署。须等待 build/deploy 均成功，并验证正式网址，不以本地构建替代发布。
 
 ```sh
-DRAGON_URL=https://fuck-algorithm.github.io/leetcode-hot-100/#/path node scripts/verify-dragon-head.cjs
+DRAGON_OUTPUT=/tmp/dragon-live-verification \
+DRAGON_URL=https://fuck-algorithm.github.io/leetcode-hot-100/#/path \
+node scripts/verify-dragon-head.cjs
 ```

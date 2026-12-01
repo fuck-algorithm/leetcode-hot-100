@@ -847,7 +847,8 @@
 /* The fallback occupies exactly the same viewport as the procedural 3D head. */
 .animated-cn-dragon {
   position: relative;
-  pointer-events: none;
+  pointer-events: auto;
+  touch-action: pan-y;
 }
 
 .animated-cn-dragon .dragon-head-3d,
@@ -866,4 +867,11 @@
 
 .animated-cn-dragon.is-ready .animated-cn-dragon-fallback {
   visibility: hidden;
+}
+
+.animated-cn-dragon.is-ready .dragon-head-3d {
+  cursor: grab;
+}
+.animated-cn-dragon.is-ready .dragon-head-3d:active {
+  cursor: grabbing;
 }

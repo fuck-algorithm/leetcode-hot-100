@@ -5,7 +5,7 @@ const path = require('node:path');
 const puppeteer = require('puppeteer');
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 const url = process.env.DRAGON_URL || 'http://localhost:3000/leetcode-hot-100/#/path';
-const output = path.resolve('artifacts/dragon-head');
+const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head');
 
 (async () => {
   fs.mkdirSync(output, { recursive: true });
@@ -16,6 +16,11 @@ const output = path.resolve('artifacts/dragon-head');
     const page = await browser.newPage();
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
+    page.on('console', message => {
+      if (message.type() === 'error' && message.text().includes('<path> attribute d')) {
+        errors.push(message.text());
+      }
+    });
     // Count actual head draw calls, not just requestAnimationFrame callbacks.
     await page.evaluateOnNewDocument(() => {
       window.__headDraws = 0;
@@ -30,7 +35,7 @@ const output = path.resolve('artifacts/dragon-head');
     });
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
     await page.goto(url, { waitUntil: 'networkidle2', timeout: 120000 });
-    await page.waitForSelector('.animated-cn-dragon.is-ready');
+    await page.waitForSelector('.animated-cn-dragon.is-ready', { timeout: 90000 });
     const centerHead = () => page.$eval('.dragon-head3d-wrapper', el => el.scrollIntoView({ block: 'center' }));
     const head = await page.$('.animated-cn-dragon');
     await centerHead();
@@ -49,7 +54,8 @@ const output = path.resolve('artifacts/dragon-head');
 
     await centerHead();
     await page.emulateMediaFeatures([{ name: 'prefers-reduced-motion', value: 'reduce' }]);
-    await wait(250);
+    // Allow the last GPU/compositor frame to settle before comparing screenshots.
+    await wait(1000);
     const staticFirst = await head.screenshot();
     const drawCount = await page.evaluate(() => window.__headDraws);
     await wait(500);
@@ -78,7 +84,7 @@ const output = path.resolve('artifacts/dragon-head');
     assert.equal(await page.$eval('.animated-cn-dragon-fallback', el => getComputedStyle(el).visibility), 'visible');
     await wait(250);
     await page.evaluate(() => window.__headContext.restoreContext());
-    await page.waitForSelector('.animated-cn-dragon.is-ready');
+    await page.waitForSelector('.animated-cn-dragon.is-ready', { timeout: 90000 });
     await wait(300);
     assert.equal(await page.$$eval('.animated-cn-dragon canvas', els => els.length), 1, 'Context recovery must not duplicate canvases');
 

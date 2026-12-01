@@ -20,7 +20,7 @@ node scripts/verify-dragon-head.cjs
 DRAGON_URL=http://localhost:3002/leetcode-hot-100/#/path node scripts/verify-dragon-head.cjs
 ```
 
-已运行：45 项龙头模型/龙身渲染/路径几何测试通过；生产构建成功；开发版及生产版浏览器验证均通过。
+已运行：46 项龙头模型/龙身龙爪渲染/路径几何测试通过；生产构建成功；开发版及生产版浏览器验证均通过。
 浏览器脚本验证桌面/手机显示、动画帧变化、离屏不绘制、减少动态效果及实时切换、真实 WebGL 上下文丢失/恢复、禁用 WebGL 时 SVG 降级，无未捕获页面错误。
 截图输出：`artifacts/dragon-head/desktop.png`、`artifacts/dragon-head/mobile.png`。
 

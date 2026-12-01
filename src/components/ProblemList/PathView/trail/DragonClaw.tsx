@@ -65,7 +65,7 @@ const limbLine = (pts: Pt[], w: number[], ratio: number): string => {
     const off = w[i] * ratio;
     out.push(`${f(pts[i].x - (dy / len) * off)} ${f(pts[i].y + (dx / len) * off)}`);
   }
-  return out.join(' L ');
+  return `M ${out.join(' L ')}`;
 };
 
 /** 钩爪：从 root 沿 deg 伸出 len，同时向 +y 侧内勾 curl 度 */

@@ -1,7 +1,8 @@
 import React from 'react';
 
-import { buildSpineSpikes, samplePathPoints } from './spine';
+import { samplePathPoints } from './spine';
 import { DragonClaw } from './DragonClaw';
+import { DragonBodyLayer } from './DragonBodyLayer';
 
 /** 路面材质：不同分类的路用不同的小路风格，整页看起来更丰富 */
 export type RoadMaterial = 'brick' | 'cobble' | 'wood' | 'asphalt' | 'scale';
@@ -64,7 +65,7 @@ const BASE_COLOR: Record<RoadMaterial, string> = {
   cobble: '#6e7378',
   wood: '#8a5a34',
   asphalt: '#b9bfc7',
-  scale: '#8a5209',
+  scale: '#a3690b',
 };
 
 /**
@@ -183,7 +184,7 @@ const RoadPatterns: React.FC = () => (
  * 完成态不做整体换色，而是提亮 + 加一层绿色辉光：
  * 这样红砖还是红砖、木板还是木板，材质辨识度不会被"已完成"吃掉。
  */
-const RaisedRoad: React.FC<{ connection: TrailConnection }> = ({ connection }) => {
+const RaisedRoad: React.FC<{ connection: TrailConnection; index: number }> = ({ connection, index }) => {
   const done = connection.completed;
   const material: RoadMaterial = connection.material ?? 'asphalt';
   const fill = `url(#trail-pat-${material})`;
@@ -193,18 +194,6 @@ const RaisedRoad: React.FC<{ connection: TrailConnection }> = ({ connection }) =
   const WBase = 22 * g;  // 路基
   const WShade = 24 * g; // 投影
   const WSheen = 8 * g;  // 柔光
-
-  // 龙脊尖刺：沿路径每约 26px 一根，朝"下"（+y 方向，也就是沿路前进的
-  // 视觉"背侧"）张开。只对龙鳞材质计算，避免无谓开销。
-  const spikes = React.useMemo(
-    () =>
-      material === 'scale'
-        ? // side = -1：朝上张开。路半宽只有 10px，刺长必须小于它，
-          // 否则整根刺悬在路面外，看起来像插了一圈牙签。
-          buildSpineSpikes(connection.d, -1, 46, 22, 13)
-        : [],
-    [connection.d, material]
-  );
 
   return (
     <g
@@ -235,7 +224,9 @@ const RaisedRoad: React.FC<{ connection: TrailConnection }> = ({ connection }) =
         transform="translate(0 7)"
         style={{ stroke: done ? undefined : BASE_COLOR[material] }}
       />
-      {/* 3. 路面：材质图案 */}
+      {/* 3. 路面 / 皮肤：龙鳞材质是**素色皮肤**（自绘鳞会叠在上面），
+          其他材质仍铺图案。之前龙身铺了图案鳞又叠自绘鳞，两种鳞交错，
+          整条身体花得像拼贴画。 */}
       <path
         className={`trail-road-surface ${done ? 'is-completed' : ''}`}
         d={connection.d}
@@ -243,7 +234,7 @@ const RaisedRoad: React.FC<{ connection: TrailConnection }> = ({ connection }) =
         strokeLinecap="round"
         strokeLinejoin="round"
         strokeWidth={W}
-        stroke={fill}
+        stroke={material === 'scale' ? undefined : fill}
       />
       {/* 4. 内阴影：贴边一圈暗色 */}
       <path
@@ -263,28 +254,17 @@ const RaisedRoad: React.FC<{ connection: TrailConnection }> = ({ connection }) =
         strokeLinejoin="round"
         strokeWidth={WSheen}
       />
-      {/* 6. 龙脊：沿中线的金色脊线 + 一串真正垂直于曲线张开的尖刺。
-          尖刺必须按当地切线算法线才对，pattern/dasharray 做不到这点。
-          只在龙鳞材质上画，别的路面不长角。 */}
+      {/* 6. 体表：背鳍 + 腹节 + 覆瓦鳞 + 脊光。
+          这一层画在路面之上、脊线之下，把一根"描边软管"变成有解剖的龙身。
+          之前这里的三角尖刺（每 46px 一根）是"糖葫芦上的牙签"，
+          改成沿背侧边缘连续排开的叶鳍，鳍脊是波浪而非锯齿。 */}
       {material === 'scale' && (
-        <>
-          <path
-            className="dragon-spine"
-            d={connection.d}
-            fill="none"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            strokeWidth={4}
-          />
-          {/* 脊刺根部落在路面的视觉中线（路基 translate(0 7) 下沉，
-              中线约在 -3.5），刺尖朝上越过路面上缘探出去一段。
-              之前整体平移导致根部跑到路面外、整根刺悬空，看着像烤串。 */}
-          <g transform="translate(0 -3.5)">
-            {spikes.map(sp => (
-              <path key={sp.index} className="dragon-spike" d={sp.d} />
-            ))}
-          </g>
-        </>
+        <DragonBodyLayer
+          d={connection.d}
+          bodyWidth={W}
+          segmentIndex={index}
+          completed={done}
+        />
       )}
     </g>
   );
@@ -313,45 +293,56 @@ const TrailConnectors: React.FC<TrailConnectorsProps> = ({
       {variant === 'raised' ? (
         <>
           <RoadPatterns />
-          {connections.map(connection => (
-            <RaisedRoad key={connection.key} connection={connection} />
+          {connections.map((connection, ci) => (
+            <RaisedRoad key={connection.key} connection={connection} index={ci} />
           ))}
-          {/* 龙头由 PathOverview 里的 DragonHead3D（Three.js）渲染，
-              这里不再画 SVG 版，避免两个头重叠。 */}
-          {/* 顶端不再画之前的"龙尾"装饰——用户反馈那看起来像个脑袋。
-              顶端改为让龙身自然收尖（linecap round + 逐渐收窄的虚化），
-              避免在"开始"节点上方悬一个球状物。 */}
-          {/* 龙爪：在若干段的侧边各画一只，左右交替。
-              用 SVG 而不是 3D：3D 版写好了但画面上看不见（坐标/相机问题）。 */}
+          {/* 龙头由 PathOverview 里的 SVG 龙首渲染，这里不画。 */}
+          {/* 顶端不再画之前的"龙尾"装饰——用户反馈那看起来像个脑袋。 */}
+          {/* 龙爪：沿龙身腹侧（朝下的一侧）伸出来，指尖朝"前下方"。
+              之前的问题是：(1) 每段挂一对、左右对开，看起来像贴了两只手；
+              (2) 角度公式用了数学坐标（y 向上），而 SVG 的 rotate 是 y 向下，
+              符号反了，爪子全都朝上翘；(3) 比例太大，比龙身还显眼。
+              现在每段只挂一只、缩到 0.6 左右、指尖朝行进方向偏腹侧 60°。 */}
           {claws && connections.map((c, ci) => {
-            if (ci % 3 !== 1) return null;   // 每 3 段放一对
-            const pts = samplePathPoints(c.d, 20);
-            if (pts.length < 4) return null;
-            const mid = pts[Math.floor(pts.length / 2)];
-            const prev = pts[Math.max(0, Math.floor(pts.length / 2) - 1)];
-            const dx = mid.x - prev.x;
-            const dy = mid.y - prev.y;
-            const len = Math.hypot(dx, dy) || 1;
-            // 侧向 = 切线逆时针 90°
-            const nx = -dy / len;
-            const ny = dx / len;
+            if (ci % 2 !== 1) return null;   // 每 2 段放一只
+            const pts = samplePathPoints(c.d, 12);
+            if (pts.length < 10) return null;
+
+            const girth = c.girth ?? 1;
+            const mi = Math.floor(pts.length * 0.55);
+            const mid = pts[mi];
+            const prev = pts[Math.max(0, mi - 2)];
+            const tx = (mid.x - prev.x) || 0;
+            const ty = (mid.y - prev.y) || 1;
+            const len = Math.hypot(tx, ty) || 1;
+            const ux = tx / len;
+            const uy = ty / len;
+            // 腹侧法线：取朝下的那一侧
+            let nx = -uy;
+            let ny = ux;
+            if (ny < 0) { nx = -nx; ny = -ny; }
+
+            // 挂点：腹侧体表边缘外一点，让爪根埋进鳞甲
+            const reach = 10 * girth + 8;   // 伸出体表外一点，爪根埋进鳞甲
+            const px = mid.x + nx * reach;
+            const py = mid.y + ny * reach;
+
+            // 指尖方向 = 前进方向 + 腹侧方向（各占一半）→ 向前下方
+            const dx = ux * 0.55 + nx * 0.85;
+            const dy = uy * 0.55 + ny * 0.85;
+            // SVG 的 rotate 顺时针为正、y 轴向下为正：atan2(dy, dx) 直接可用
+            const angle = (Math.atan2(dy, dx) * 180) / Math.PI;
+
             return (
-              <g key={`claw-${c.key}`}>
-                <DragonClaw
-                  x={mid.x + nx * 16}
-                  y={mid.y + ny * 16}
-                  dir={nx > 0 ? 1 : -1}
-                  scale={1.1}
-                  completed={completed}
-                />
-                <DragonClaw
-                  x={mid.x - nx * 16}
-                  y={mid.y - ny * 16}
-                  dir={nx > 0 ? -1 : 1}
-                  scale={1.1}
-                  completed={completed}
-                />
-              </g>
+              <DragonClaw
+                key={`claw-${c.key}`}
+                x={px}
+                y={py}
+                dir={1}
+                angle={angle}
+                scale={0.85 + girth * 0.22}
+                completed={completed}
+              />
             );
           })}
         </>

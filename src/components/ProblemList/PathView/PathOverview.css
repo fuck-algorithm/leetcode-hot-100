@@ -83,6 +83,11 @@
   filter: url(#trail-inner-shadow);
 }
 
+/* 龙身的内阴影收淡：鳞片本身已经有明暗，再压一圈黑会让整条身体发土 */
+.trail-link-group[data-material="scale"] .trail-road-inner-shadow {
+  opacity: 0.09;
+}
+
 /* 柔光：很淡的中间亮带。只加一点点白，不能盖住材质纹理 */
 .trail-road-sheen {
   stroke: #ffffff;
@@ -100,20 +105,108 @@
   flood-color: #000;
 }
 
+/* ---------- 龙身皮肤 ---------- */
+/* 龙鳞材质不再铺图案鳞：这一层是**素色皮肤底色**，
+   自绘鳞（DragonBodyLayer）叠在上面。颜色取比鳞纹底色深一档的暖金，
+   让自绘鳞的弧线刚好"压在"皮肤上，看起来是同一块皮。 */
+.trail-link-group[data-material="scale"] .trail-road-surface {
+  stroke: #e8b23a;
+}
+
+.trail-link-group[data-material="scale"].is-completed .trail-road-surface {
+  stroke: #74cf2e;
+}
+
+/* ---------- 龙身躯干（体表层） ---------- */
+
+/* 背鳍：暗一点的暖金，边缘用半透明，让相邻鳍片互相叠透 */
+.dragon-fin {
+  fill: #d59f22;
+  opacity: 0.9;
+  stroke: #8b5d08;
+  stroke-width: 0.6;
+  stroke-opacity: 0.5;
+  stroke-linejoin: round;
+}
+/* 鳍脊受光：沿鳍的外缘一道窄亮边 */
+.dragon-fin-edge {
+  fill: none;
+  stroke: #ffd98a;
+  stroke-width: 0.8;
+  opacity: 0.45;
+  stroke-linecap: round;
+}
+
+/* 腹侧分节线：极细、极淡，只用来提示肚子是分节的 */
+.dragon-belly-seg {
+  fill: none;
+  stroke: #7a4a06;
+  stroke-width: 0.9;
+  opacity: 0.22;
+}
+
+/* 覆瓦鳞：下缘是深色弧，上缘留出一道亮边——鳞片因此"鼓起来" */
+.dragon-scale {
+  fill: none;
+  stroke: #8a5604;
+  stroke-width: 1.15;
+  stroke-opacity: 0.42;
+  stroke-linecap: round;
+}
+
+/* 鳞脊高光：每片鳞的一道细亮弧，鳞片才"鼓"起来 */
+.dragon-scale-hi {
+  fill: none;
+  stroke: #ffe08a;
+  stroke-width: 0.9;
+  opacity: 0.34;
+  stroke-linecap: round;
+}
+
+/* 脊光：背侧一道窄窄的受光，把圆柱体做出明暗交界 */
+.dragon-ridge-light {
+  fill: none;
+  stroke: #ffeaa0;
+  stroke-width: 2.2;
+  opacity: 0.5;
+}
+
+.dragon-body.is-completed .dragon-fin {
+  fill: #74d92c;
+  stroke: #3d7e12;
+  filter: brightness(1.05);
+}
+
 /* ---------- 龙脊 ---------- */
 
 /* 脊线：沿龙身中线的一道亮金线 */
-.dragon-spine {
-  stroke: #ffeaa0;
-  opacity: 0.85;
+
+/* ---------- 龙爪 ---------- */
+
+/* 落影：爪子压在画面上的柔和暗影 */
+.dragon-claw-shadow {
+  fill: #6a4a10;
+  opacity: 0.22;
+  filter: url(#trail-drop-shadow);
 }
 
-/* 脊刺：贴在脊线上、垂直于曲线张开的小三角 */
-.dragon-spike {
-  fill: #e8b23a;
-  stroke: #a86d10;
+/* 前臂 / 掌 / 骨段的颜色由组件按主题内联给出，这里只给描边 */
+.dragon-claw-arm,
+.dragon-claw-palm {
+  stroke: #6d4510;
   stroke-width: 0.6;
-  stroke-linejoin: round;
+  stroke-opacity: 0.55;
+}
+
+.dragon-claw.is-completed .dragon-claw-arm,
+.dragon-claw.is-completed .dragon-claw-palm {
+  stroke: #2f6d08;
+}
+
+/* 爪尖：末端极亮的一点，点出"钩"的锋利 */
+.dragon-claw .dragon-nail-light {
+  fill: #fff8dc;
+  opacity: 0.95;
 }
 
 .path-overview-nodes {
@@ -749,4 +842,28 @@
 .path-overview-svg--underlay {
   z-index: 2;
   opacity: 1;   /* 龙身改回 SVG 绘制：可控、不会扭曲 */
+}
+
+/* The fallback occupies exactly the same viewport as the procedural 3D head. */
+.animated-cn-dragon {
+  position: relative;
+  pointer-events: none;
+}
+
+.animated-cn-dragon .dragon-head-3d,
+.animated-cn-dragon-fallback {
+  position: absolute;
+  inset: 0;
+}
+
+.animated-cn-dragon .dragon-head-3d {
+  visibility: hidden;
+}
+
+.animated-cn-dragon.is-ready .dragon-head-3d {
+  visibility: visible;
+}
+
+.animated-cn-dragon.is-ready .animated-cn-dragon-fallback {
+  visibility: hidden;
 }

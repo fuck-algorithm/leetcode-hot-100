@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { LearningPath } from '../data/learningPaths';
 import AscensionNode from './AscensionNode';
-import { ChineseDragonHead } from './trail/ChineseDragonHead';
+import { AnimatedChineseDragonHead } from './trail/AnimatedChineseDragonHead';
 import OverviewPathNode, {
   OverviewCompletionStats,
   OverviewPathStats,
@@ -10,7 +10,6 @@ import TrailConnectors, {
   TrailConnection,
   RoadMaterial,
 } from './trail/TrailConnectors';
-import { DragonBody3D } from './trail/DragonBody3D';
 import {
   buildOverviewPositions,
   buildWindingConnectorPath,
@@ -285,15 +284,7 @@ const PathOverview: React.FC<PathOverviewProps> = ({
         style={{ minHeight: layout.height }}
         ref={stageRef}
       >
-        {/* 龙身：Three.js 真实 3D 管体（静态渲染一帧，滚动不重绘）。
-            SVG 版仍保留在下面作为"几何兜底"（3D 失败时至少有形状），
-            但它会被 3D 画布盖住。 */}
-        <DragonBody3D
-          width={width}
-          height={layout.height}
-          paths={connections.map(c => c.d)}
-          completed={overallStats.percentage >= 100}
-        />
+        {/* 龙身保持 SVG，只有小尺寸龙首画布执行动画。 */}
         <TrailConnectors
           className="path-overview-svg path-overview-svg--underlay"
           width={width}
@@ -341,24 +332,19 @@ const PathOverview: React.FC<PathOverviewProps> = ({
           </div>
         )}
 
-        {/* 龙头：Three.js 渲染。整页七千多像素，只有这一处上 WebGL，
-            龙身继续用 SVG，避免滚动时整屏重绘掉帧。 */}
+        {/* 自建 Three.js 龙首：可见时播放，WebGL 不可用时显示 SVG。 */}
         {layout.dragon?.head && (
           <div
             className="dragon-head3d-wrapper"
             style={{
               left: `${layout.dragon.head.x}px`,
-              // 龙首画布高 420，头骨顶部（鹿角根部）约在画布内 y=120。
-            // 把画布上移 190px，让"龙身末端"正好压进头骨顶部，
-            // 形成"龙身从左上方长进龙首"的连续感（之前差 930px 是断开的）。
-            top: `${layout.dragon.head.y - 240}px`,
-              // 尺寸必须与传给 canvas 的 width/height **完全一致**：
-              // 不一致会让 canvas 被 CSS 拉伸，宽高比变形（踩过）
+              // 颈部从画布顶部伸入，与上方 SVG 龙身重叠衔接。
+              top: `${layout.dragon.head.y - 240}px`,
               width: compact ? 300 : 420,
               height: compact ? 300 : 420,
             }}
           >
-            <ChineseDragonHead
+            <AnimatedChineseDragonHead
               width={compact ? 300 : 420}
               height={compact ? 300 : 420}
               completed={overallStats.percentage >= 100}

@@ -13,30 +13,62 @@ describe('dragonFlight', () => {
     expect(s(6) - s(5.999)).toBeLessThan(1);      // 落位速度为 0
   });
 
-  test('flight path starts on the old pose and ends on the new pose with matching frames', () => {
-    const curve = new THREE.CatmullRomCurve3(ASCENDING_SPINE.map(p => new THREE.Vector3(...p)), false, 'centripetal');
-    const from = spineSamples(t => spineFrame(curve, t), p => p);
-    const to = spineSamples(t => spineFrame(curve, t), p => p.multiplyScalar(1.5));
-    const path = buildFlightPath(from, [new THREE.Vector3(0, 1500, 600), new THREE.Vector3(900, -1500, 0)], to);
-    // 起点龙首 = 旧龙龙首
+  const curve = new THREE.CatmullRomCurve3(ASCENDING_SPINE.map(p => new THREE.Vector3(...p)), false, 'centripetal');
+  const from = spineSamples(t => spineFrame(curve, t), p => p);
+  // 与跃门同类的路线：低头、穿门、盘旋、上冲出画
+  const flight = [
+    new THREE.Vector3(-40, 480, 40), new THREE.Vector3(-20, 520, 400), new THREE.Vector3(20, 700, 900),
+    new THREE.Vector3(280, 640, 1480), new THREE.Vector3(350, 950, 1560), new THREE.Vector3(40, 1150, 1640),
+    new THREE.Vector3(-270, 950, 1600), new THREE.Vector3(-140, 700, 1540), new THREE.Vector3(80, 920, 1480),
+    new THREE.Vector3(140, 1900, 1280),
+  ];
+
+  test('path starts exactly on the resting dragon and keeps its spine in front', () => {
+    const path = buildFlightPath(from, flight);
     const h = path.frameAt(path.headS);
-    expect(h.p.distanceTo(from[from.length - 1].p)).toBeLessThan(1e-6);
-    // 终点 = 新龙龙首，标架一致（无扭转跳变）
-    const e = path.frameAt(path.length);
-    const last = to[to.length - 1];
-    expect(e.p.distanceTo(last.p)).toBeLessThan(1e-6);
-    expect(e.D.dot(last.D)).toBeGreaterThan(0.999);
-    // 整条路径上没有绕身体轴的突然扭转（含两处接缝）：
-    // 把前一处的背向平移到后一处（去掉随弯道转向的部分），剩下的才是扭转
+    const last = from[from.length - 1];
+    expect(h.p.distanceTo(last.p)).toBeLessThan(1e-6);
+    expect(h.D.dot(last.D)).toBeGreaterThan(0.999);
+    // 身体其余部分（龙首之后）就是静止身形本身
+    const mid = path.frameAt(path.headS * 0.5);
+    expect(mid.p.distanceTo(from[200].p)).toBeLessThan(path.headS / 400 + 1e-6);
+    // 控制点按顺序排在飞行段上
+    for (let i = 1; i < path.controlS.length; i++) expect(path.controlS[i]).toBeGreaterThan(path.controlS[i - 1]);
+    expect(path.controlS[0]).toBeGreaterThan(path.headS);
+  });
+
+  test('no sudden roll of the body anywhere along the flight, including the joint with the rest pose', () => {
+    const path = buildFlightPath(from, flight);
+    // 把前一处的背向平移到后一处（去掉随弯道转向的部分），剩下的才是绕身体轴的扭转
     let maxTwist = 0;
-    for (let s = path.headS; s < path.length - 1; s += 1) {
-      const a = path.frameAt(s), b = path.frameAt(s + 1);
+    for (let s = path.headS - 200; s < path.length - 1; s += 0.5) {
+      const a = path.frameAt(s), b = path.frameAt(s + 0.5);
       const carried = a.D.clone().addScaledVector(b.T, -a.D.dot(b.T)).normalize();
       maxTwist = Math.max(maxTwist, carried.angleTo(b.D));
     }
     expect(maxTwist).toBeLessThan(0.03);
-    // 控制点按顺序排在飞行段上
-    expect(path.controlS[0]).toBeGreaterThan(path.headS);
-    expect(path.controlS[1]).toBeGreaterThan(path.controlS[0]);
+  });
+
+  test('the dragon never rolls upside down, and its back is in the picture plane almost everywhere', () => {
+    const path = buildFlightPath(from, flight);
+    let checked = 0, inPlane = 0;
+    for (let s = path.headS + 50; s < path.length; s += 10) {
+      const f = path.frameAt(s);
+      if (Math.hypot(f.T.x, f.T.y) < 0.5) continue;  // 迎面/背面飞行时不讨论画面内方向
+      const S = new THREE.Vector3(-f.T.y, f.T.x, 0).normalize();
+      const c = f.D.dot(S);
+      expect(c).toBeGreaterThan(0);                    // 从不翻转
+      if (c > 0.9) inPlane++;
+      checked++;
+    }
+    expect(checked).toBeGreaterThan(50);
+    expect(inPlane / checked).toBeGreaterThan(0.85);   // 只在刚出迎面段时短暂回正
+  });
+
+  test('a path with no resting body starts at its first control point', () => {
+    const path = buildFlightPath(null, [new THREE.Vector3(0, 3000, 400), new THREE.Vector3(-100, 1500, 420), new THREE.Vector3(0, 600, 300)]);
+    expect(path.headS).toBe(0);
+    expect(path.frameAt(0).p.distanceTo(new THREE.Vector3(0, 3000, 400))).toBeLessThan(1e-6);
+    expect(path.frameAt(path.length).p.distanceTo(new THREE.Vector3(0, 600, 300))).toBeLessThan(1e-6);
   });
 });

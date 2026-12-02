@@ -61,30 +61,6 @@ export interface GoalPlaque { name: string; imageSrc?: string | null; text?: str
 
 const easeOutBack = (x: number) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
 
-/** 入水/出水的浪花：白沫团 + 一圈与海浪同色的水环 */
-function splashTexture() {
-  const c = document.createElement('canvas');
-  c.width = c.height = 256;
-  const g = c.getContext('2d')!;
-  const foam = g.createRadialGradient(128, 150, 0, 128, 150, 110);
-  foam.addColorStop(0, 'rgba(255,255,255,0.95)');
-  foam.addColorStop(0.6, 'rgba(240,248,245,0.6)');
-  foam.addColorStop(1, 'rgba(230,242,238,0)');
-  g.fillStyle = foam;
-  g.fillRect(0, 0, 256, 256);
-  g.strokeStyle = 'rgba(130,170,160,0.7)';
-  g.lineWidth = 5;
-  g.beginPath(); g.ellipse(128, 160, 100, 34, 0, 0, Math.PI * 2); g.stroke();
-  for (let i = 0; i < 14; i++) {
-    const a = Math.PI * (0.1 + 0.8 * i / 13), r = 70 + (i % 3) * 18;
-    g.fillStyle = 'rgba(255,255,255,0.9)';
-    g.beginPath(); g.arc(128 + Math.cos(a) * r * (i % 2 ? 1 : -1), 150 - Math.sin(a) * r * 0.9, 4 + (i % 4), 0, Math.PI * 2); g.fill();
-  }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
-}
-
 /** 化形时的光团贴图：中心白金、外圈渐隐；ring 为一圈光环 */
 function glowTexture(ring: boolean) {
   const c = document.createElement('canvas');
@@ -286,15 +262,7 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
   const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, opacity: 0 }));
   burst.renderOrder = ring.renderOrder = 10;
   scene.add(burst, ring);
-  const splashTex = splashTexture();
-  const splashes = [0, 1].map(() => {
-    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: splashTex, transparent: true, depthWrite: false, opacity: 0 }));
-    sp.renderOrder = 9;
-    scene.add(sp);
-    return sp;
-  });
-  /** 海面高度（世界 y）：龙尾根就浮在海面上 */
-  const seaY = () => dragon.pointAt(0).y - 30;
+
 
   // 只在可见时渲染
   let visible = true;
@@ -382,8 +350,8 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
       dragon.setHover(hoverSlot);
     },
     /**
-     * 跃龙门化形：蓄力低头 → 一跃穿过门洞冲向观者 → 在门前金光中化为新形态（新部件从身上长出）
-     * → 盘旋而上、潜入海中 → 从海里游出，顺着新的身形盘回原位。onEvolve 在化形那一刻调用。
+     * 跃龙门化形（飞升）：低头蓄力 → 从门洞穿出 → 门前盘旋上升，在圈顶金光中化为新形态（新部件从身上长出）
+     * → 冲出画面上方 → 新形态从天而降、穿门落下，龙首先到位、身体随之盘回 S 形。onEvolve 在化形那一刻调用。
      */
     playEvolve: async (next: number, onEvolve?: () => void) => {
       const old = dragon, oldStage = stage;
@@ -400,27 +368,42 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
       }
       const toWorldOf = (d: AscendingDragon) => (p: THREE.Vector3) => d.root.localToWorld(p);
       const from = spineSamples(t => spineFrame(old.curve, t), toWorldOf(old));
-      const to = spineSamples(t => spineFrame(fresh.curve, t), toWorldOf(fresh));
-      const head = from[from.length - 1].p, tailPt = to[0].p;
-      // 门洞中心（匾额下方），世界坐标
-      const g = gate.root.position.clone().add(new THREE.Vector3(0, 88 * GATE_SCALE, 0));
-      const flight = [
-        head.clone().add(new THREE.Vector3(60, -190, 40)),        // 低头蓄力
-        g.clone().add(new THREE.Vector3(-20, -60, -420)),         // 冲向门洞
-        g.clone().add(new THREE.Vector3(10, 10, 280)),            // 穿门而出
-        new THREE.Vector3(20, 520, g.z + 1050),                   // 门前、画面正中、离观者很近：化形
-        new THREE.Vector3(-380, 260, g.z + 700),                  // 化形后向左下回旋
-        new THREE.Vector3(120, -330, g.z + 380),                  // 掠过画面下方
-        tailPt.clone().add(new THREE.Vector3(420, -520, 260)),    // 扎入海中（尾根右下方）
-        tailPt.clone().add(new THREE.Vector3(-180, -560, -60)),   // 海下一个回转，从尾根处冒出
+      const head = from[from.length - 1].p;
+      const gz = gate.root.position.z, gx = gate.root.position.x;
+      // —— 第一段：低头蓄力 → 从门洞穿出 → 门前盘旋上升，在圈顶化形 → 冲出画面上方 ——
+      const ascend = [
+        head.clone().add(new THREE.Vector3(70, 230, 90)),     // 昂首起势：顺着颈部向上探，不折回身上
+        new THREE.Vector3(gx - 40, 470, gz - 380),            // 冲向门洞
+        new THREE.Vector3(gx, 640, gz + 140),                 // 从门洞穿出
+        new THREE.Vector3(gx + 190, 420, gz + 560),           // 门前盘旋：右下
+        new THREE.Vector3(gx + 240, 650, gz + 620),           //            右上
+        new THREE.Vector3(gx + 0, 830, gz + 680),             //            圈顶：化形
+        new THREE.Vector3(gx - 240, 650, gz + 650),           //            左
+        new THREE.Vector3(gx - 140, 430, gz + 600),           //            左下
+        new THREE.Vector3(gx + 50, 640, gz + 560),            // 收圈上冲
+        new THREE.Vector3(gx + 120, 1900, gz + 500),          // 冲出画面上方
+        new THREE.Vector3(gx + 160, 3800, gz + 300),
       ];
-      const path = buildFlightPath(from, flight, to);
-      const [sDip, , sThrough, sEvolve, , sLow, sDive] = path.controlS;
-      const sStart = path.headS;
-      const timeline = monotoneTimeline([
-        [0, sStart], [0.85, sDip], [1.55, sThrough], [2.05, sEvolve],
-        [3.05, sEvolve + 220], [3.85, sLow], [4.4, sDive], [6.0, path.length],
+      const up = buildFlightPath(from, ascend);
+      const [sDip, , sThrough, , sRight, sTop, , , sRise, sOut] = up.controlS;
+      const Ln = fresh.worldLength();
+      const upTime = monotoneTimeline([
+        [0, up.headS], [0.8, sDip], [1.65, sThrough], [2.35, sRight], [2.85, sTop],
+        [3.55, sTop + 170], [4.45, sRise], [5.15, sOut], [5.6, Math.min(up.length, sOut + Ln + 150)],
       ]);
+      // —— 第二段：新形态从天而降，穿门落到身形下方，再昂首回旋上到原位（身体已在下方），盘回 S 形 ——
+      const restHead = fresh.root.localToWorld(fresh.headPoint().sub(new THREE.Vector3(0, 40, 0)));
+      const restTail = fresh.root.localToWorld(fresh.pointAt(0));
+      const descend = [
+        new THREE.Vector3(gx - 200, 2700, 420),
+        new THREE.Vector3(gx - 320, 1400, 430),
+        new THREE.Vector3(gx - 300, restTail.y + 420, 380),
+        new THREE.Vector3(gx + 180, restTail.y + 260, 330),
+        restHead.clone().add(new THREE.Vector3(60, -300, 40)),
+        restHead.clone(),
+      ];
+      const down = buildFlightPath(null, descend);
+      const downTime = monotoneTimeline([[0, Ln], [1.0, (Ln + down.length) / 2], [1.9, down.length - 60], [2.3, down.length]]);
       // 化形新长出的部件：新形态才显示的部位，以及换了爪型的四肢
       const grown = (Object.keys(fresh.parts) as PartId[]).filter(part => {
         const limb = ['hindLimbs', 'graspLimb', 'farLimb', 'elbow'].includes(part);
@@ -428,59 +411,48 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
         return partVisible(part, next, paths) && (!partVisible(part, oldStage, paths) || (limb && changed));
       }).map(part => slots[part]).filter((x): x is number => x !== undefined);
       grown.forEach(slot => fresh.setGrow(slot, 0));
-      // 入水点与出水点：飞行段里龙首第一次跌破海面、最后一次升出海面的位置
-      const sea = seaY();
-      let sIn = -1, sOut2 = -1;
-      for (let x = sLow; x < path.length; x += 8) {
-        const y = path.frameAt(x).p.y;
-        if (sIn < 0 && y < sea) sIn = x;
-        if (sIn >= 0 && y < sea) sOut2 = x;
-      }
-      const splashAt = [sIn, sOut2 + 8].map(x => (x > 0 ? path.frameAt(x).p.clone().setY(sea) : null));
-      const splashStart = [-1, -1];
+      const toCam = new THREE.Vector3(0, 0, 1);
+      const faceAlong = (path: typeof up, s0: number, toward = 0.45) => path.frameAt(s0).T.clone().addScaledVector(toCam, toward);
       flying = true;
-      old.followPath(path.frameAt, sStart);
+      old.followPath(up.frameAt, up.headS);
+      const tEvolve = 2.85, tUpEnd = 5.6, tDownStart = 5.65, tSettle = tDownStart + 2.3, T = tSettle + 1.0;
       let swapped = false;
-      const T = 6.0, tEvolve = 2.05;
       await run(T, k => {
         const t = k * T;
-        const s0 = timeline(t);
-        if (!swapped && t >= tEvolve) {
-          swapped = true;
-          old.root.visible = false;
-          fresh.root.visible = true;
-          dragon = fresh; stage = next;
-          const at = path.frameAt(s0 - fresh.worldLength() * 0.15).p;
-          burst.position.copy(at); ring.position.copy(at);
-          onEvolve?.();
-        }
-        (swapped ? fresh : old).followPath(path.frameAt, s0);
-        // 龙首过入水点/出水点时溅起浪花
-        [sIn, sOut2 + 8].forEach((x, i) => {
-          const at = splashAt[i];
-          if (!at) return;
-          if (splashStart[i] < 0 && s0 >= x) { splashStart[i] = t; splashes[i].position.copy(at); }
-          if (splashStart[i] >= 0) {
-            const e = Math.min(1, (t - splashStart[i]) / 0.9);
-            splashes[i].scale.set(260 + 520 * e, (260 + 520 * e) * 0.8, 1);
-            (splashes[i].material as THREE.SpriteMaterial).opacity = e < 0.15 ? e / 0.15 : Math.max(0, 1 - (e - 0.15) / 0.85);
+        if (t <= tUpEnd) {
+          const s0 = upTime(t);
+          if (!swapped && t >= tEvolve) {
+            swapped = true;
+            old.root.visible = false;
+            fresh.root.visible = true;
+            dragon = fresh; stage = next;
+            onEvolve?.();
           }
-        });
-        if (swapped) {
-          const e = Math.min(1, (t - tEvolve) / 1.3);
-          burst.position.copy(path.frameAt(s0 - fresh.worldLength() * 0.15).p);
-          burst.scale.setScalar(260 + 760 * Math.sin(Math.min(1, e * 1.4) * Math.PI / 2));
-          (burst.material as THREE.SpriteMaterial).opacity = 0.8 * (e < 0.12 ? e / 0.12 : Math.max(0, 1 - (e - 0.12) / 0.88));
-          ring.scale.setScalar(300 + 1700 * e);
-          (ring.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - e) * 0.7;
-          const gk = easeOutBack(Math.min(1, Math.max(0, (t - tEvolve - 0.15) / 1.0)));
-          grown.forEach(slot => fresh.setGrow(slot, gk));
+          const who = swapped ? fresh : old;
+          who.followPath(up.frameAt, s0, { headForward: faceAlong(up, s0, 0.9), headWeight: THREE.MathUtils.smoothstep(t, 0.6, 1.6) });
+          if (swapped) {
+            const e = Math.min(1, (t - tEvolve) / 1.2);
+            const at = up.frameAt(s0 - Ln * 0.12).p;
+            burst.position.copy(at); ring.position.copy(at);
+            burst.scale.setScalar(240 + 520 * Math.sin(Math.min(1, e * 1.5) * Math.PI / 2));
+            (burst.material as THREE.SpriteMaterial).opacity = 0.75 * (e < 0.12 ? e / 0.12 : Math.max(0, 1 - (e - 0.12) / 0.88));
+            ring.scale.setScalar(280 + 1300 * e);
+            (ring.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - e) * 0.65;
+            grown.forEach(slot => fresh.setGrow(slot, easeOutBack(Math.min(1, Math.max(0, (t - tEvolve - 0.1) / 0.9)))));
+          }
+        } else if (t < tDownStart) {
+          fresh.followPath(up.frameAt, up.length + Ln);   // 已在画外
+        } else {
+          // 降落时脸朝观者、龙首领着身体；最后半程边回旋上到原位、边从龙首往尾盘回 S 形
+          const s0 = downTime(Math.min(t, tSettle) - tDownStart);
+          const w = 1 - THREE.MathUtils.smoothstep(t - tDownStart, 1.6, 2.3);
+          const e = Math.min(1, Math.max(0, (t - (tSettle - 0.6)) / 1.6));
+          fresh.followPath(down.frameAt, s0, { headForward: faceAlong(down, s0, 1.1), headWeight: w, settle: e * e * (3 - 2 * e) });
         }
       });
       grown.forEach(slot => fresh.setGrow(slot, 1));
       (burst.material as THREE.SpriteMaterial).opacity = 0;
       (ring.material as THREE.SpriteMaterial).opacity = 0;
-      splashes.forEach(sp => { (sp.material as THREE.SpriteMaterial).opacity = 0; });
       fresh.clearPath();
       scene.remove(old.root);
       old.dispose();
@@ -539,8 +511,7 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
       window.removeEventListener('blur', onLeave);
       gate.dispose();
       dragon.dispose();
-      glowTex.dispose(); ringTex.dispose(); splashTex.dispose();
-      splashes.forEach(sp => (sp.material as THREE.SpriteMaterial).dispose());
+      glowTex.dispose(); ringTex.dispose();
       (burst.material as THREE.SpriteMaterial).dispose();
       (ring.material as THREE.SpriteMaterial).dispose();
       cloudTex.dispose(); cloudMat.dispose(); cloudGeo.dispose();

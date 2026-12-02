@@ -102,6 +102,15 @@ export function dragonScaleGeometry() {
   return g;
 }
 
+export interface FollowOptions {
+  /** 龙首朝向（世界坐标），与 headWeight 一起使用 */
+  headForward?: THREE.Vector3;
+  /** 0 = 龙首保持与身体的静止相对角度，1 = 完全朝 headForward */
+  headWeight?: number;
+  /** 0–1：落位进度，从龙首往尾依次回到静止身形 */
+  settle?: number;
+}
+
 export interface DragonForm {
   /** 爪数；0 = 蛟，尚未生出四肢 */
   claws?: 0 | ClawCount;
@@ -641,15 +650,34 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
      * 让整条龙沿一条世界坐标路径游动：龙首在路径弧长 s0 处，身体沿路径向后排开。
      * frameAt(s) 给出路径在弧长 s 处的位置与标架（T 切向，D 背向，L = T×D）。
      */
-    followPath: (frameAt: (s: number) => SpineFrame, s0: number) => {
+    followPath: (frameAt: (s: number) => SpineFrame, s0: number, opts: FollowOptions = {}) => {
       const d = uniforms.uDeformTex.value.image.data as unknown as Float32Array;
       const k = root.scale.x, Lw = length * k;
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3();
+      const id = new THREE.Quaternion();
+      // 龙首朝前进方向：头顶尽量朝上
+      let headQ: THREE.Quaternion | null = null;
+      if (opts.headForward && (opts.headWeight ?? 0) > 0) {
+        const f = opts.headForward.clone().normalize();
+        // 近乎竖直飞时「上」不可用：向上飞头顶朝里（看得到脸），向下飞头顶朝外（仍是正脸，不倒置）
+        const upRef = new THREE.Vector3(0, 1, 0).lerp(new THREE.Vector3(0, 0, f.y > 0 ? -1 : 1), THREE.MathUtils.smoothstep(Math.abs(f.y), 0.75, 0.97)).normalize();
+        const u = upRef.addScaledVector(f, -upRef.dot(f)).normalize();
+        const x = new THREE.Vector3().crossVectors(u, f).normalize();
+        headQ = new THREE.Quaternion().setFromRotationMatrix(m.makeBasis(x, u, f)).multiply(restQuat.clone().invert());
+      }
       for (let i = 0; i < DEFORM_SAMPLES; i++) {
         const t = i / (DEFORM_SAMPLES - 1);
         const f = frameAt(s0 - (1 - t) * Lw);
         q.setFromRotationMatrix(m.makeBasis(f.T, f.D, f.L)).multiply(restQ[i].clone().invert());
-        p.copy(f.p).sub(root.position).divideScalar(k).sub(restP[i].clone().applyQuaternion(q));
+        if (headQ && i === DEFORM_SAMPLES - 1) q.slerp(headQ, opts.headWeight ?? 0);
+        // 脊柱点的位置（局部）：路径上的点；落位时从龙首往尾依次沿直线移回静止位置
+        const at = f.p.clone().sub(root.position).divideScalar(k);
+        if (opts.settle) {
+          const b = THREE.MathUtils.smoothstep(opts.settle * 1.5 - (1 - t) * 0.5, 0, 1);
+          q.slerp(id, b);
+          at.lerp(restP[i], b);
+        }
+        p.copy(at).sub(restP[i].clone().applyQuaternion(q));
         d.set([p.x, p.y, p.z, 1], i * 4);
         d.set([q.x, q.y, q.z, q.w], (DEFORM_SAMPLES + i) * 4);
       }

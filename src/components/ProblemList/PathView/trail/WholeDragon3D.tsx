@@ -4,6 +4,7 @@ import TrailConnectors, { TrailConnection } from './TrailConnectors';
 import { ChineseDragonHead } from './ChineseDragonHead';
 import { createWholeDragonModel } from './wholeDragonModel';
 import { attentionTarget, restingAttention } from './dragonMotion';
+import { addDragonLighting, DRAGON_EXPOSURE } from './dragonLighting';
 
 interface Props {
   width: number;
@@ -29,22 +30,13 @@ export const WholeDragon3D: React.FC<Props> = ({ width, height, connections, hea
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = DRAGON_EXPOSURE;
     renderer.setClearColor(0x000000, 0);
     mount.appendChild(renderer.domElement);
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(0, width, 0, -1, 0.1, 5000);
     camera.position.z = 2000;
-    scene.add(new THREE.HemisphereLight(0xfff1dc, 0x65432d, 1.45));
-    const key = new THREE.DirectionalLight(0xffe5b2, 3.3);
-    key.position.set(-600, 900, 1200);
-    scene.add(key);
-    const fill = new THREE.DirectionalLight(0xc3dbff, 1.1);
-    fill.position.set(650, -200, 650);
-    scene.add(fill);
-    const rim = new THREE.DirectionalLight(0xffa849, 1.7);
-    rim.position.set(400, 500, -600);
-    scene.add(rim);
+    addDragonLighting(scene);
     const model = createWholeDragonModel({ width, paths: connections.map(c => c.d), head }, completed);
     scene.add(model.root);
     mount.dataset.claws = JSON.stringify(model.legs.map(leg => ({ x: leg.position.x, y: -leg.position.y })));

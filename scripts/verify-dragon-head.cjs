@@ -43,12 +43,22 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
                   const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
                   const pixels = new Uint8Array(w * h * 4);
                   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-                  let hash = 2166136261, nonzero = 0;
+                  let hash = 2166136261, nonzero = 0, opaque = 0, saturated = 0, pale = 0, warm = 0, red = 0, teal = 0;
                   for (let i = 0; i < pixels.length; i += 4) {
                     hash = Math.imul(hash ^ pixels[i], 16777619);
                     if (pixels[i + 3]) nonzero++;
+                    if (pixels[i + 3] > 245) {
+                      opaque++;
+                      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+                      const max = Math.max(r, g, b), min = Math.min(r, g, b);
+                      if (max > 30 && (max - min) / max > 0.28) saturated++;
+                      if (min > 205 && max - min < 24) pale++;
+                      if (r > g * 1.12 && g > b * 1.25 && r > 70) warm++;
+                      if (r > g * 1.5 && r > b * 1.3 && r > 50) red++;
+                      if (g > r * 1.08 && b > r * 1.04 && g > 30) teal++;
+                    }
                   }
-                  window.__dragonPixels = { hash, nonzero };
+                  window.__dragonPixels = { hash, nonzero, opaque, saturated, pale, warm, red, teal };
                 });
               }
             }
@@ -78,6 +88,19 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
       assert(info.scales > 8000, 'Whole body contains thousands of geometric scales');
     };
 
+    const colourChecks = {};
+    const assertPigmented = async label => {
+      const pixels = await page.evaluate(() => window.__dragonPixels);
+      console.log('Rendered pigment sample', label, pixels);
+      assert(pixels.opaque > 1500, `${label}: actual opaque dragon pixels exist`);
+      assert(pixels.saturated / pixels.opaque > 0.7, `${label}: pigmented rendering, not grey/white clay`);
+      assert(pixels.pale / pixels.opaque < 0.08, `${label}: highlights must not bleach the model`);
+      assert(pixels.warm / pixels.opaque > 0.3, `${label}: recognisable golden scales`);
+      assert(pixels.red / pixels.opaque > 0.015, `${label}: vermilion fin or mane visible`);
+      assert(pixels.teal / pixels.opaque > 0.002, `${label}: peacock flank/temple pigmentation visible`);
+      colourChecks[label] = pixels;
+    };
+
     // Visible body swims as well as the head; hidden/reduced-motion must stop it.
     await centerLocal(50);
     await wait(700);
@@ -103,6 +126,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     await centerLocal(claws[0].y + 400);
     await wait(400);
     await page.screenshot({ path: path.join(output, 'body.png') });
+    await assertPigmented('body');
     const bodyFirst = await page.evaluate(() => window.__dragonPixels);
     await wait(900);
     const bodySecond = await page.evaluate(() => window.__dragonPixels);
@@ -113,6 +137,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     await centerHead();
     await wait(1000);
     await assertViewportCanvas();
+    await assertPigmented('desktop-head');
     const first = await headShot();
     await wait(500);
     assert(!first.equals(await headShot()), 'Head and whiskers must animate');
@@ -197,6 +222,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     const mobileHead = await page.$('.whole-dragon-head-hit');
     const mobileRect = await mobileHead.boundingBox();
     assert(mobileRect.x >= 0 && mobileRect.x + mobileRect.width <= 390, 'Head fits mobile screen');
+    await assertPigmented('mobile-head');
     await page.screenshot({ path: path.join(output, 'mobile.png') });
     const mobileClaws = await page.$eval('.whole-dragon-3d', el => JSON.parse(el.dataset.claws));
     await centerLocal(mobileClaws[2].y);
@@ -231,6 +257,8 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     assert.equal(await fallbackPage.$$eval('.whole-dragon-3d canvas', els => els.length), 0);
     assert.deepEqual(errors, [], 'No uncaught page or SVG/Three.js errors');
     console.log('PASS: unified 3D head/body/tail/four claws, one viewport canvas, UI hit-testing, mouse/eye tracking, body swimming, sculpted claws, desktop/mobile, reduced motion, context recovery, SVG fallback.');
+    fs.writeFileSync(path.join(output, 'colour-report.json'), JSON.stringify(colourChecks, null, 2));
+    console.log('PASS: rendered gold/red/teal pigments and highlight limits verified from WebGL pixels.');
     console.log(`Screenshots: ${output}`);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

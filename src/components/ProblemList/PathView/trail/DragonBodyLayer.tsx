@@ -57,7 +57,7 @@ export const DragonBodyLayer: React.FC<Props> = ({ d, bodyWidth, segmentIndex, c
         bodyWidth,
         step: Math.max(2.4, bodyWidth / 6),
         normalSide: side,
-        height: Math.max(12, bodyWidth * 0.62),
+        height: Math.max(10, bodyWidth * 0.42),
       }),
       // 腹侧分节线：走腹侧边缘，每 9px 一段，沿光的反方向
       belly: buildDorsalFins(d, {

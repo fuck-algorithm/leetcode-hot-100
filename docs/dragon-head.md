@@ -1,8 +1,21 @@
 # 全龙三维模型、鼠标注意力与生命动画
 
-## 当前页面实现
+## 当前总览：点睛化龙（`PathView/ascension/`）
 
-`PathOverview` 使用 `WholeDragon3D`，不是 SVG 身体加独立头部画布。
+`PathOverview` 现在渲染 `DragonRoadmap`：整条龙就是全部学习路径。
+
+- **分段**：路径按学习顺序从尾（t=0）排到头（t=1），段长 ∝ √题数，且不短于平均段长的 70%（`dragonProgress.ts`）。
+- **点亮**：每段按本路径完成比例从段首点亮为金色，其余为宣纸墨线；可乱序完成。第一条未完成的路径呼吸发光；全部完成（点睛）后眼珠跟随鼠标。着色在 `inkGoldShader.ts`（14 段 uniform 数组，路径不足 14 条时补零长段）。
+- **交互**：悬停龙身某段 → 该段描金 + 底部卷轴（路径名/题数/进入）；鼠标点击直接进入；触屏先选中再点卷轴「进入」；画布外有一组视觉隐藏按钮供键盘与读屏。从详情页返回时滚到并选中该段。无 WebGL 时退回路径列表。
+- **场景**（`dragonScene.ts`）：一个渲染器 + 透视相机，金龙在龙门（`dragonGate3D.ts`）后方、从门洞迎面飞出；云团在三维场景里，前后穿插。2D 层只有天光、水墨远山（`DragonBackdrop.tsx`，画布之后）和底部海浪（画布之前）。离开视口或标签页隐藏时停止渲染。
+- **样张**：`/#/dragon-sample?front=0.46&focus=grasp|hind|head|gate`，用滑块按顺序模拟进度。
+- 测试：`CI=true npm test -- --watchAll=false --testPathPattern='ascension/dragonProgress'`。
+
+以下为旧版整龙（`trail/WholeDragon3D`）的记录，代码待清理。
+
+## 旧版页面实现（已不再用于总览）
+
+`PathOverview` 曾使用 `WholeDragon3D`，不是 SVG 身体加独立头部画布。
 
 - **一个 Three.js 场景、一个正交相机、一个 WebGL 上下文**，同时渲染头、颈、躯干、尾部、腹甲、背鳍及四肢。
 - `wholeDragonModel.ts` 将学习路径采样为连续空间中心线，以真正的圆截面扫掠尾→身→颈。法线使用一致的平面坐标系，避免长曲线 Frenet 翻转。

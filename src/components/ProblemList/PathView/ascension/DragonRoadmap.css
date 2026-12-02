@@ -1,0 +1,168 @@
+.dragon-roadmap {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.dragon-roadmap-stage {
+  margin: 0 auto;
+}
+
+.dragon-roadmap-stage.is-pointing {
+  cursor: pointer;
+}
+
+/* 键盘与读屏用：视觉隐藏，聚焦时也不打断画面 */
+.dragon-roadmap-a11y {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+  margin: 0;
+  padding: 0;
+}
+
+/* 底部卷轴：两端卷轴杆 + 宣纸卷面，固定在视口底部 */
+.dragon-scroll {
+  position: fixed;
+  left: 50%;
+  bottom: calc(18px + env(safe-area-inset-bottom, 0px));
+  transform: translateX(-50%) translateY(6px);
+  z-index: 40;
+  display: flex;
+  align-items: stretch;
+  width: min(560px, calc(100vw - 32px));
+  filter: drop-shadow(0 10px 18px rgba(60, 40, 10, 0.22));
+  opacity: 0.92;
+  transition: transform 0.25s ease, opacity 0.25s ease;
+}
+
+.dragon-scroll.is-active {
+  transform: translateX(-50%) translateY(0);
+  opacity: 1;
+}
+
+.dragon-scroll-rod {
+  width: 12px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #6e3b1a, #b57a3a 45%, #6e3b1a);
+  margin: -6px 0;
+}
+
+.dragon-scroll-body {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: 1fr auto;
+  grid-template-areas: 'text go' 'bar go';
+  align-items: center;
+  gap: 6px 14px;
+  padding: 12px 16px;
+  background: linear-gradient(180deg, #fbf5e6, #f2e6c8);
+  border-top: 1px solid #d8bf86;
+  border-bottom: 1px solid #d8bf86;
+}
+
+.dragon-scroll-text {
+  grid-area: text;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  color: #3b2a1a;
+}
+
+.dragon-scroll-kicker {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  color: #a2401f;
+  white-space: nowrap;
+}
+
+.dragon-scroll-name {
+  font-size: 18px;
+  font-weight: 700;
+  font-family: 'Songti SC', 'Noto Serif SC', serif;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dragon-scroll-count {
+  font-size: 13px;
+  color: #7a6243;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.dragon-scroll-bar {
+  grid-area: bar;
+  height: 6px;
+  border-radius: 3px;
+  background: #e5d6b2;
+  overflow: hidden;
+}
+
+.dragon-scroll-bar i {
+  display: block;
+  height: 100%;
+  background: linear-gradient(90deg, #c98d22, #f0c35a);
+}
+
+.dragon-scroll-go {
+  grid-area: go;
+  border: none;
+  border-radius: 999px;
+  padding: 10px 20px;
+  font-size: 15px;
+  font-weight: 700;
+  color: #fff8e6;
+  background: linear-gradient(180deg, #b8432a, #8c2a18);
+  box-shadow: 0 3px 0 #5e1a0e;
+  cursor: pointer;
+}
+
+.dragon-scroll-go:hover {
+  filter: brightness(1.08);
+}
+
+.dragon-scroll-go:focus-visible {
+  outline: 3px solid #f0c35a;
+  outline-offset: 2px;
+}
+
+/* 无 WebGL 时的列表 */
+.dragon-roadmap-fallback {
+  list-style: none;
+  margin: 0 auto;
+  padding: 0;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.dragon-roadmap-fallback button {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border: 1px solid #d8bf86;
+  border-radius: 10px;
+  background: #fbf5e6;
+  font-size: 15px;
+  cursor: pointer;
+}
+
+/* 窄屏时卷轴会与右下角「算法交流群」浮窗（bottom 20~30px，高约 46px）重叠，抬到它上方 */
+@media (max-width: 1100px) {
+  .dragon-scroll { bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dragon-scroll { transition: none; }
+}

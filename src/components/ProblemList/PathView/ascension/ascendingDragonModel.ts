@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { createChineseDragonModel, taperedTube } from '../trail/chineseDragonModel';
 import { dragonPalette } from '../trail/dragonPalette';
-import { applyInkGold, createInkUniforms, InkOptions } from './inkGoldShader';
+import { applyInkGold, createInkUniforms, InkOptions, padFills } from './inkGoldShader';
+import { currentSegment, isLitAt, segmentAt } from './dragonProgress';
 import { createFiveClawLimb, createLimbKit } from './fiveClawLimb';
 
 type P3 = [number, number, number];
@@ -94,11 +95,17 @@ export function dragonScaleGeometry() {
   return g;
 }
 
-export function createAscendingDragon(front: number) {
+/**
+ * @param edges 14 段在脊柱上的边界（15 个数，0→1）
+ * @param fills 每段完成度 0–1
+ */
+export function createAscendingDragon(edges: number[], fills: number[]) {
   const root = new THREE.Group();
   root.name = 'ascending-dragon';
   const palette = dragonPalette(false);
-  const uniforms = createInkUniforms(front);
+  const uniforms = createInkUniforms(edges, fills);
+  let fillState = fills.slice();
+  const lit = (t: number) => isLitAt(edges, fillState, t);
   const curve = new THREE.CatmullRomCurve3(ASCENDING_SPINE.map(p => new THREE.Vector3(...p)), false, 'centripetal');
   const length = curve.getLength();
   const materials: THREE.Material[] = [];
@@ -491,7 +498,17 @@ export function createAscendingDragon(front: number) {
   let disposed = false;
   let lifeClock = 0;
   return {
-    root, curve, uniforms, head, pearl: pearlGroup, length,
+    root, curve, uniforms, head, pearl: pearlGroup, length, edges,
+    /** 供射线拾取：龙身主体网格，顶点带 aSpineT */
+    pickMesh: root.getObjectByName('ascending-body') as THREE.Mesh,
+    segmentAt: (t: number) => segmentAt(edges, t),
+    /** 每段完成度变化（真实做题进度）——只改 uniform，不重建模型 */
+    setProgress: (next: number[]) => {
+      fillState = next.slice();
+      uniforms.uSegFill.value.set(padFills(next));
+      uniforms.uCurrent.value = currentSegment(next);
+    },
+    setHover: (seg: number) => { uniforms.uHover.value = seg; },
     /** 把脊柱参数投到世界坐标，页面用来摆放云层、光点等 2D 层。 */
     pointAt: (t: number) => curve.getPointAt(clamp01(t)),
     headPoint: () => socketWorld.clone().add(new THREE.Vector3(0, 40, 0)),
@@ -503,17 +520,16 @@ export function createAscendingDragon(front: number) {
      */
     update: (seconds: number, look: THREE.Vector3 | null = null, dt = 0) => {
       if (disposed) return;
-      const front = uniforms.uFront.value;
       uniforms.uTime.value = seconds;
       // 生命动作只属于已点亮的部位
-      tailPivot.rotation.z = front > 0.08 ? 0.12 * Math.sin(seconds * 1.7) : 0;
-      limbs.forEach((l, i) => l.animate(seconds, i * 0.8, front > l.t + 0.02 ? 1 : 0));
-      pearlGroup.rotation.z = front > 0.82 ? seconds * 0.4 : 0;
+      tailPivot.rotation.z = lit(0.01) ? 0.12 * Math.sin(seconds * 1.7) : 0;
+      limbs.forEach((l, i) => l.animate(seconds, i * 0.8, lit(l.t) ? 1 : 0));
+      pearlGroup.rotation.z = lit(0.82) ? seconds * 0.4 : 0;
       manes.forEach(m => {
-        m.pivot.quaternion.setFromAxisAngle(m.axis, front > m.t ? 0.16 * Math.sin(seconds * 1.8 + m.phase) : 0);
+        m.pivot.quaternion.setFromAxisAngle(m.axis, lit(m.t) ? 0.16 * Math.sin(seconds * 1.8 + m.phase) : 0);
       });
-      // 龙首：任何阶段都会转头；点睛后眼珠才跟随，须发与下颌才开始动
-      const awake = front >= 0.99;
+      // 龙首：任何阶段都会转头；全部路径完成（点睛）后眼珠才跟随，须发与下颌才开始动
+      const awake = fillState.every(f => f >= 1);
       if (awake) lifeClock += dt;
       let target = restQuat;
       if (look) {

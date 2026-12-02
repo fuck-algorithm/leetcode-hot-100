@@ -137,7 +137,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   const strand = (name: string, pts: Point[], r: number, m: THREE.Material, parent: THREE.Object3D = head, segments = 40, sides = 10) =>
     mesh(taperedTube(pts, r, segments, sides), m, name, parent);
   const sculpt = (field: SculptField, min: Point, max: Point, resolution: number, name: string, parent: THREE.Object3D = head) => {
-    // 距离场雕塑与形状无关于形态，耗时上秒：同一页面内只雕一次，之后复制几何体
+    // 距离场雕塑与形态无关、耗时上秒：同一页面内只雕一次，之后复制几何体
     const cacheKey = `${name}:${resolution}:${palette.skin}`;
     const cached = SCULPT_CACHE.get(cacheKey);
     const mat = skin.clone();

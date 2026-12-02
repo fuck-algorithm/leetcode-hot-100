@@ -52,27 +52,70 @@ function paintedBeamTexture() {
   return t;
 }
 
-/** 匾额：蓝底，双重金框，四角回纹。中间留空给目标公司标识。 */
-function plaqueTexture() {
+/** 匾额上的目标：公司标识（图片或文字）+ 名称 */
+export interface PlaqueContent {
+  name: string;
+  /** 已加载的标识图片（预置公司 SVG 或自定义上传图） */
+  image?: CanvasImageSource | null;
+  /** 没有图片时的文字/emoji 标识 */
+  text?: string;
+}
+
+/** 匾额：蓝底，双重金框，四角回纹；左侧象牙圆章放目标公司标识，右侧金字公司名。 */
+function plaqueCanvas() {
   const c = document.createElement('canvas');
   c.width = 512; c.height = 288;
   const g = c.getContext('2d')!;
-  const grd = g.createLinearGradient(0, 0, 0, 288);
-  grd.addColorStop(0, '#22476f'); grd.addColorStop(1, '#162f4d');
-  g.fillStyle = grd; g.fillRect(0, 0, 512, 288);
-  g.strokeStyle = '#e0b85a';
-  g.lineWidth = 14; g.strokeRect(7, 7, 498, 274);
-  g.lineWidth = 3; g.strokeRect(30, 30, 452, 228);
-  for (const [x, y, sx, sy] of [[30, 30, 1, 1], [482, 30, -1, 1], [30, 258, 1, -1], [482, 258, -1, -1]]) {
-    g.beginPath();
-    g.moveTo(x, y + sy * 34); g.lineTo(x + sx * 20, y + sy * 34); g.lineTo(x + sx * 20, y + sy * 14);
-    g.lineTo(x + sx * 34, y + sy * 14); g.lineTo(x + sx * 34, y);
-    g.stroke();
-  }
   const t = new THREE.CanvasTexture(c);
   t.colorSpace = THREE.SRGBColorSpace;
   t.anisotropy = 4;
-  return t;
+  const draw = (content?: PlaqueContent) => {
+    g.clearRect(0, 0, 512, 288);
+    const grd = g.createLinearGradient(0, 0, 0, 288);
+    grd.addColorStop(0, '#22476f'); grd.addColorStop(1, '#162f4d');
+    g.fillStyle = grd; g.fillRect(0, 0, 512, 288);
+    g.strokeStyle = '#e0b85a';
+    g.lineWidth = 14; g.strokeRect(7, 7, 498, 274);
+    g.lineWidth = 3; g.strokeRect(30, 30, 452, 228);
+    for (const [x, y, sx, sy] of [[30, 30, 1, 1], [482, 30, -1, 1], [30, 258, 1, -1], [482, 258, -1, -1]]) {
+      g.beginPath();
+      g.moveTo(x, y + sy * 34); g.lineTo(x + sx * 20, y + sy * 34); g.lineTo(x + sx * 20, y + sy * 14);
+      g.lineTo(x + sx * 34, y + sy * 14); g.lineTo(x + sx * 34, y);
+      g.stroke();
+    }
+    if (content) {
+      // 象牙圆章 + 金圈
+      const cx = 140, cy = 144, r = 74;
+      g.fillStyle = '#f6ecd2';
+      g.beginPath(); g.arc(cx, cy, r, 0, Math.PI * 2); g.fill();
+      g.lineWidth = 6; g.strokeStyle = '#e0b85a'; g.stroke();
+      if (content.image) {
+        const s = r * 1.25;
+        g.drawImage(content.image, cx - s / 2, cy - s / 2, s, s);
+      } else if (content.text) {
+        g.fillStyle = '#22476f';
+        g.font = `bold ${content.text.length > 2 ? 40 : 64}px "PingFang SC", "Noto Sans SC", sans-serif`;
+        g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(content.text, cx, cy + 4);
+      }
+      // 金字公司名：按宽度自适应字号
+      const name = content.name;
+      let size = 76;
+      g.font = `900 ${size}px "Songti SC", "Noto Serif SC", serif`;
+      while (g.measureText(name).width > 230 && size > 28) { size -= 4; g.font = `900 ${size}px "Songti SC", "Noto Serif SC", serif`; }
+      const tx = 345, ty = 148;
+      g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = '#5a3b0a';
+      g.fillText(name, tx + 2, ty + 3);
+      const gold = g.createLinearGradient(0, ty - size / 2, 0, ty + size / 2);
+      gold.addColorStop(0, '#fff1c2'); gold.addColorStop(0.55, '#e8b44a'); gold.addColorStop(1, '#b97a1a');
+      g.fillStyle = gold;
+      g.fillText(name, tx, ty);
+    }
+    t.needsUpdate = true;
+  };
+  draw();
+  return { texture: t, draw };
 }
 
 export function createDragonGate() {
@@ -83,7 +126,7 @@ export function createDragonGate() {
   const textures: THREE.Texture[] = [];
   const m = (p: THREE.MeshPhysicalMaterialParameters) => { const x = new THREE.MeshPhysicalMaterial(p); materials.push(x); return x; };
   const beamTex = paintedBeamTexture(); textures.push(beamTex);
-  const plaqueTex = plaqueTexture(); textures.push(plaqueTex);
+  const plaqueArt = plaqueCanvas(); const plaqueTex = plaqueArt.texture; textures.push(plaqueTex);
   const lacquer = m({ color: '#7a170d', roughness: 0.4, metalness: 0.05, clearcoat: 0.7, clearcoatRoughness: 0.25 });
   const painted = m({ map: beamTex, roughness: 0.55, metalness: 0.05 });
   const tile = m({ color: '#24413b', roughness: 0.32, metalness: 0.25, clearcoat: 0.6, side: THREE.DoubleSide });
@@ -217,7 +260,8 @@ export function createDragonGate() {
   box(206, 6, 24, lacquer, 0, 242);
   roof(124, 34, 44, 0, 248);
   // 匾额：挂在小额枋下
-  box(64, 40, 4, plaque, 0, 165, 9);
+  const plaqueMesh = box(64, 40, 4, plaque, 0, 165, 9);
+  plaqueMesh.name = 'goal-plaque';
   box(68, 44, 3, gold, 0, 165, 7);
   // 雀替
   queti(-86 + 9, 186, 1); queti(86 - 9, 186, -1);
@@ -250,6 +294,12 @@ export function createDragonGate() {
     root,
     /** 匾额中心（局部坐标），日后放目标公司标识。 */
     plaqueCenter: new THREE.Vector3(0, 165, 12),
+    /** 匾额网格（拾取：点匾额修改飞升目标） */
+    plaqueMesh,
+    /** 在匾额上写目标公司；不传则为空匾 */
+    setPlaque: plaqueArt.draw,
+    /** 全部完成：匾额泛金光 */
+    setPlaqueGlow: (on: boolean) => { plaque.emissive.set(on ? '#ffb53a' : '#000000'); plaque.emissiveIntensity = on ? 0.35 : 0; },
     /** 已集齐的宝珠数 */
     setGems: (n: number) => gems.forEach((g, i) => { g.material = i < n ? gemOn : gemOff; }),
     /** 宝珠网格（嵌珠动画用） */

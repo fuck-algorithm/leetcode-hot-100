@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LearningPath } from '../../data/learningPaths';
-import { createDragonScene, DragonScene, SCENE_ASPECT, ScreenPoint } from './dragonScene';
+import { createDragonScene, DragonScene, GoalPlaque, PLAQUE_SLOT, SCENE_ASPECT, ScreenPoint } from './dragonScene';
 import { DragonBackdrop, DragonSea } from './DragonBackdrop';
 import { fillOf, growthEvents, GrowthPath, stageOf, STAGE_NAMES } from './dragonGrowth';
 import './DragonSample.css';
@@ -22,6 +22,12 @@ interface Props {
   storageKey?: string;
   /** 审查用特写（样张） */
   reviewFocus?: string | null;
+  /** 飞升目标：写在龙门匾额上 */
+  goal?: GoalPlaque;
+  /** 悬停匾额时錾出的目标详情 */
+  goalLabel?: string;
+  /** 点匾额：修改飞升目标 */
+  onGoalClick?: () => void;
 }
 
 type Seen = Record<string, number>;
@@ -52,7 +58,7 @@ interface Label { slot: number; x: number; y: number }
  * - 悬停部位：整件描金，部位上錾出路径名；点击进入。触屏先点选再点进入
  * - 键盘/读屏：画布外一组按钮，与各部位一一对应
  */
-const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathId, storageKey = 'dragon-roadmap-seen', reviewFocus }) => {
+const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathId, storageKey = 'dragon-roadmap-seen', reviewFocus, goal, goalLabel, onGoalClick }) => {
   const wrapRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const mountRef = useRef<HTMLDivElement>(null);
@@ -187,6 +193,13 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sceneVersion, growthKey]);
 
+  // 匾额写上飞升目标
+  const goalKey = goal ? `${goal.name}|${goal.imageSrc ?? ''}|${goal.text ?? ''}` : '';
+  useEffect(() => {
+    sceneRef.current?.setGoal(goal ?? null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sceneVersion, goalKey]);
+
   // 一题没做的新人：龙身旁錾一行提示，几秒后淡去
   useEffect(() => {
     if (sceneVersion !== 1 || growth.some(p => p.completed > 0)) return;
@@ -256,10 +269,12 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
       setLabel({ slot: hit.slot, ...toLocal(hit) });
       return;
     }
+    if (hit.slot === PLAQUE_SLOT) { onGoalClick?.(); return; }
     onOpen(paths[hit.slot].path.id);
-  }, [onOpen, paths, selected, toLocal]);
+  }, [onOpen, onGoalClick, paths, selected, toLocal]);
 
-  const labelPath = label ? paths[label.slot] : null;
+  const labelPath = label && label.slot >= 0 ? paths[label.slot] : null;
+  const labelGoal = label?.slot === PLAQUE_SLOT && goalLabel ? goalLabel : null;
   const nextIndex = growth.findIndex(p => fillOf(p) < 1);
   const hintPath = nextIndex >= 0 ? paths[nextIndex] : null;
   const hintPoint = hint && hintPath && sceneRef.current ? sceneRef.current.slotPoint(nextIndex) : null;
@@ -300,6 +315,11 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
               <span className="dragon-engrave-count">{labelPath.completed}/{labelPath.total}</span>
             </div>
           )}
+          {labelGoal && label && (
+            <div className="dragon-engrave is-below" style={{ left: label.x, top: label.y }} aria-hidden="true">
+              <span className="dragon-engrave-name is-small">{labelGoal}</span>
+            </div>
+          )}
           {hintPoint && hintPath && !label && (
             <div className="dragon-engrave is-hint" style={{ left: toLocal(hintPoint).x, top: toLocal(hintPoint).y }} aria-hidden="true">
               <span className="dragon-engrave-name">{zh ? `从「${hintPath.path.name}」点亮第一笔` : `Start with ${hintPath.path.nameEn}`}</span>
@@ -324,6 +344,9 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
           </li>
         ))}
       </ol>
+      {goalLabel && onGoalClick && (
+        <button type="button" className="dragon-roadmap-a11y" onClick={onGoalClick}>{goalLabel}</button>
+      )}
       <p className="dragon-roadmap-a11y" role="status" aria-live="polite">
         {zh ? `当前形态：${STAGE_NAMES[stage - 1]}` : `Current form: ${STAGE_NAMES[stage - 1]}`}
       </p>

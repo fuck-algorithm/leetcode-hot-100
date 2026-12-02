@@ -85,6 +85,17 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* 匾额的目标详情錾在匾额下方 */
+.dragon-engrave.is-below {
+  transform: translate(-50%, 10px);
+  animation: none;
+}
+
+.dragon-engrave-name.is-small {
+  font-size: 14px;
+  letter-spacing: 0.03em;
+}
+
 .dragon-engrave.is-hint {
   animation: dragon-engrave-in 0.4s ease-out, dragon-hint-fade 5s ease-in forwards;
 }
@@ -133,6 +144,17 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dragon-engrave, .dragon-engrave.is-hint { animation: none; }
+  .dragon-engrave, /* 匾额的目标详情錾在匾额下方 */
+.dragon-engrave.is-below {
+  transform: translate(-50%, 10px);
+  animation: none;
+}
+
+.dragon-engrave-name.is-small {
+  font-size: 14px;
+  letter-spacing: 0.03em;
+}
+
+.dragon-engrave.is-hint { animation: none; }
   .dragon-leap-flash { animation: none; transition: none; }
 }

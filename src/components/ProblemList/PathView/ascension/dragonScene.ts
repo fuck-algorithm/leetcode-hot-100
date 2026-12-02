@@ -54,6 +54,12 @@ export interface DragonSceneOptions {
 
 export interface PickResult { slot: number; x: number; y: number }
 
+/** 拾取到龙门匾额（飞升目标）时的槽位 */
+export const PLAQUE_SLOT = -2;
+
+/** 匾额上的飞升目标：图片地址（SVG data URL 或上传图）或文字标识 */
+export interface GoalPlaque { name: string; imageSrc?: string | null; text?: string }
+
 const ease = (x: number) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
 
 /**
@@ -168,6 +174,7 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
     const view = paths.map((p, i) => ({ ...p, completed: fills[i] * p.total }));
     dragon.setProgress(fills, levelsPassed(view) >= 1);
     dragon.setCurrent(nextPathIndex(view));
+    gate.setPlaqueGlow(fills.length > 0 && fills.every(f => f >= 1));
     applyClouds();
   };
   const gemCount = (fills: number[]) => fills.filter(f => f >= 1).length;
@@ -301,9 +308,14 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
     /** 屏幕坐标下指到的部位；没指到返回 null */
     pick: (clientX: number, clientY: number): PickResult | null => {
       raycaster.setFromCamera(toNdc(clientX, clientY), camera);
-      const targets: THREE.Object3D[] = [dragon.root, ...islands.filter(p => p.userData.pickable)];
+      const targets: THREE.Object3D[] = [gate.plaqueMesh, dragon.root, ...islands.filter(p => p.userData.pickable)];
       const hits = raycaster.intersectObjects(targets, true).filter(h => shown(h.object));
       for (const h of hits) {
+        if (h.object === gate.plaqueMesh) {
+          const rect = renderer.domElement.getBoundingClientRect();
+          const p = project(gate.root.localToWorld(gate.plaqueCenter.clone().add(new THREE.Vector3(0, -20, 0))));
+          return { slot: PLAQUE_SLOT, x: rect.left + p.x, y: rect.top + p.y };
+        }
         const slot = islands.includes(h.object as THREE.Mesh) ? graphSlot : dragon.slotOfHit(h);
         if (slot >= 0) {
           const rect = renderer.domElement.getBoundingClientRect();
@@ -314,6 +326,15 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
       return null;
     },
     setHover: (slot: number) => { hoverSlot = slot; dragon.setHover(slot); applyClouds(); },
+    /** 在龙门匾额上写飞升目标 */
+    setGoal: (goal: GoalPlaque | null) => {
+      if (!goal) { gate.setPlaque(); return; }
+      if (!goal.imageSrc) { gate.setPlaque({ name: goal.name, text: goal.text }); return; }
+      gate.setPlaque({ name: goal.name, text: goal.text });
+      const img = new Image();
+      img.onload = () => gate.setPlaque({ name: goal.name, image: img });
+      img.src = goal.imageSrc;
+    },
     /** 某路径对应部位在视口中的位置（部位不可见时返回 null） */
     slotPoint: (slot: number): ScreenPoint | null => {
       const entry = Object.entries(slots).find(([, v]) => v === slot);

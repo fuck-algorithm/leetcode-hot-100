@@ -1,8 +1,11 @@
 import React, { useMemo } from 'react';
 import { LearningPath } from '../data/learningPaths';
-import AscensionNode from './AscensionNode';
 import { OverviewCompletionStats, OverviewPathStats } from './OverviewPathNode';
 import DragonRoadmap, { RoadmapPath } from './ascension/DragonRoadmap';
+import { goalPlaqueOf } from './ascension/goalPlaque';
+import GoalEditor from './AscensionNode/GoalEditor';
+import { useAscensionGoal } from './AscensionNode/useAscensionGoal';
+import './AscensionNode/styles.css';
 import './PathOverview.css';
 
 interface PathOverviewProps {
@@ -20,7 +23,7 @@ interface PathOverviewProps {
 
 /**
  * 路径总览（化龙之路）：每条学习路径是龙身一个部位，做题逐件描金，
- * 每过一个大关跃一次龙门、多长一爪；飞升目标卡片在场景下方。
+ * 每过一个大关跃一次龙门、多长一爪；飞升目标（目标公司）写在龙门匾额上，点匾额修改。
  */
 const PathOverview: React.FC<PathOverviewProps> = ({
   pathsWithProblems,
@@ -38,11 +41,17 @@ const PathOverview: React.FC<PathOverviewProps> = ({
     [pathsWithProblems, getStatsForProblems]
   );
 
-  const overall = useMemo(() => {
-    const total = roadmap.reduce((s, p) => s + p.total, 0);
-    const completed = roadmap.reduce((s, p) => s + p.completed, 0);
-    return { total, completed, percentage: total ? (completed / total) * 100 : 0 };
-  }, [roadmap]);
+  const overall = useMemo(() => ({
+    total: roadmap.reduce((sum, p) => sum + p.total, 0),
+    completed: roadmap.reduce((sum, p) => sum + p.completed, 0),
+  }), [roadmap]);
+
+  const { goal, editingGoal, setEditingGoal, isEditing, customLogoImage, startEditing, cancelEdit, saveGoal } = useAscensionGoal();
+  const zh = currentLang === 'zh';
+  const plaque = useMemo(() => goalPlaqueOf(goal, zh, customLogoImage), [goal, customLogoImage, zh]);
+  const goalLabel = zh
+    ? `飞升目标 · ${plaque.name}${goal.salary ? ` · 💰${goal.salary}` : ''} · ${overall.completed}/${overall.total} 题 · 点击修改`
+    : `Goal · ${plaque.name}${goal.salary ? ` · 💰${goal.salary}` : ''} · ${overall.completed}/${overall.total} · click to edit`;
 
   return (
     <div className="path-overview-container">
@@ -62,17 +71,19 @@ const PathOverview: React.FC<PathOverviewProps> = ({
         currentLang={currentLang}
         onOpen={onPathClick}
         focusPathId={scrollToPathId}
+        goal={plaque}
+        goalLabel={goalLabel}
+        onGoalClick={startEditing}
       />
 
-      {roadmap.length > 0 && (
-        <div className="path-overview-goal">
-          <AscensionNode
-            currentLang={currentLang}
-            completionPercentage={overall.percentage}
-            totalProblems={overall.total}
-            completedProblems={overall.completed}
-          />
-        </div>
+      {isEditing && (
+        <GoalEditor
+          currentLang={currentLang}
+          editingGoal={editingGoal}
+          setEditingGoal={setEditingGoal}
+          onSave={saveGoal}
+          onCancel={cancelEdit}
+        />
       )}
     </div>
   );

@@ -902,8 +902,3 @@
 .whole-dragon-head-hit:active { cursor: grabbing; }
 
 /* 飞升目标卡片：在龙门场景下方 */
-.path-overview-goal {
-  display: flex;
-  justify-content: center;
-  margin: 28px auto 96px;
-}

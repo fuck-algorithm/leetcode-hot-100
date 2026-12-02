@@ -2,10 +2,13 @@ import React, { useMemo, useState } from 'react';
 import { learningPaths } from '../../data/learningPaths';
 import DragonRoadmap, { RoadmapPath } from './DragonRoadmap';
 import { sequentialCompleted } from './dragonGrowth';
+import { goalPlaqueOf } from './goalPlaque';
+import { DEFAULT_GOAL } from '../AscensionNode/types';
 import './DragonSample.css';
 
 /** 样张用的 14 条路径题数（与题库分类大致相当） */
 const SAMPLE_COUNTS = [3, 4, 5, 9, 14, 15, 4, 8, 6, 5, 3, 4, 15, 5];
+const SAMPLE_GOAL = goalPlaqueOf(DEFAULT_GOAL, true, null);
 
 /**
  * 「化龙之路」样张：用进度滑块模拟做题，走与总览完全相同的组件与补播流程。
@@ -43,6 +46,7 @@ const DragonSample: React.FC = () => {
         onOpen={() => {}}
         storageKey="dragon-sample-seen"
         reviewFocus={query.get('focus')}
+        goal={SAMPLE_GOAL}
       />
     </div>
   );

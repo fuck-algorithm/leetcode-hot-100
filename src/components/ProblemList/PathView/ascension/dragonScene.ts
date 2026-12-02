@@ -219,7 +219,6 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
     const view = paths.map((p, i) => ({ ...p, completed: fills[i] * p.total }));
     d.setProgress(fills, levelsPassed(view) >= 1);
     d.setCurrent(nextPathIndex(view));
-    gate.setPlaqueGlow(fills.length > 0 && fills.every(f => f >= 1));
     applyClouds();
   };
   const gemCount = (fills: number[]) => fills.filter(f => f >= 1).length;
@@ -434,19 +433,21 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
         [0, up.headS], [0.8, sDip], [1.65, sThrough], [2.35, sRight], [2.85, sTop],
         [3.55, sTop + 170], [4.45, sRise], [5.15, sOut], [5.6, Math.min(up.length, sOut + Ln + 150)],
       ]);
-      // —— 第二段：新形态从天而降，穿门落到身形下方，再昂首回旋上到原位（身体已在下方），盘回 S 形 ——
-      const restHead = fresh.root.localToWorld(fresh.headPoint().sub(new THREE.Vector3(0, 40, 0)));
-      const restTail = fresh.root.localToWorld(fresh.pointAt(0));
+      // —— 第二段：新形态从天而降，掠到尾根处，再顺着自己的 S 形身形游回原位（到位时身体恰好躺回静止身形） ——
+      const to = spineSamples(t => spineFrame(fresh.curve, t), toWorldOf(fresh));
+      const restTail = to[0].p;
+      // 左右大幅摆荡着下降（不是直直栽下来）：身体斜着，龙首不必大幅扭转
       const descend = [
-        new THREE.Vector3(gx - 200, 2700, 420),
-        new THREE.Vector3(gx - 320, 1400, 430),
-        new THREE.Vector3(gx - 300, restTail.y + 420, 380),
-        new THREE.Vector3(gx + 180, restTail.y + 260, 330),
-        restHead.clone().add(new THREE.Vector3(60, -300, 40)),
-        restHead.clone(),
+        new THREE.Vector3(gx + 380, 2700, 420),
+        new THREE.Vector3(gx - 360, 1700, 440),
+        new THREE.Vector3(gx + 330, 900, 420),
+        new THREE.Vector3(gx - 360, restTail.y + 640, 380),
+        new THREE.Vector3(restTail.x - 420, restTail.y + 140, restTail.z + 200),
       ];
-      const down = buildFlightPath(null, descend);
-      const downTime = monotoneTimeline([[0, Ln], [1.0, (Ln + down.length) / 2], [1.9, down.length - 60], [2.3, down.length]]);
+      const down = buildFlightPath(null, descend, to);
+      // 龙首到达尾根（开始顺着静止身形游上去）时的弧长：身形段约等于新形态身长
+      const sTailIn = down.length - Ln;
+      const downTime = monotoneTimeline([[0, Ln], [1.2, down.controlS[3]], [2.1, sTailIn + Ln * 0.35], [3.3, down.length]]);
       // 化形新长出的部件：新形态才显示的部位，以及换了爪型的四肢；按爪 → 角 → 鬃与冠 → 其余依次长出
       const GROW_DELAY: Partial<Record<PartId, number>> = {
         hindLimbs: 0.05, graspLimb: 0.12, farLimb: 0.12, elbow: 0.3,
@@ -466,7 +467,7 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
       const faceAlong = (path: typeof up, s0: number, toward = 0.45) => path.frameAt(s0).T.clone().addScaledVector(toCam, toward);
       flying = true;
       old.followPath(up.frameAt, up.headS);
-      const tEvolve = 2.85, tUpEnd = 5.6, tDownStart = 5.65, tSettle = tDownStart + 2.3, T = tSettle + 1.0;
+      const tEvolve = 2.85, tUpEnd = 5.6, tDownStart = 5.65, T = tDownStart + 3.3;
       let swapped = false;
       const pillarAt = (t: number) => THREE.MathUtils.smoothstep(t, 4.7, 5.1) * (1 - THREE.MathUtils.smoothstep(t, 5.9, 6.7));
       await run(T, k => {
@@ -496,7 +497,7 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
           const g = swapped ? easeOutBack(Math.min(1, (t - tEvolve) / 1.0)) : 0;
           const bodyLength = swapped ? Lo + (Ln - Lo) * g : undefined;
           if (swapped) fresh.setThick(thickFrom + (1 - thickFrom) * g);
-          who.followPath(up.frameAt, s0, { headForward: faceAlong(up, s0, 0.9), headWeight: THREE.MathUtils.smoothstep(t, 0.6, 1.6), bodyLength });
+          who.followPath(up.frameAt, s0, { headForward: faceAlong(up, s0, 1.5), headWeight: THREE.MathUtils.smoothstep(t, 0.6, 1.6), bodyLength });
           // 蓄力：圈顶前全身渐亮；化形后余光渐散，一道光带从头扫到尾
           old.setCharge(THREE.MathUtils.smoothstep(t, tEvolve - 0.75, tEvolve));
           if (swapped) {
@@ -522,13 +523,18 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
         } else if (t < tDownStart) {
           fresh.followPath(up.frameAt, up.length + Ln);   // 已在画外
         } else {
-          // 降落时脸朝观者、龙首领着身体；最后半程边回旋上到原位、边从龙首往尾盘回 S 形
-          const s0 = downTime(Math.min(t, tSettle) - tDownStart);
-          const w = 1 - THREE.MathUtils.smoothstep(t - tDownStart, 1.6, 2.3);
-          const e = Math.min(1, Math.max(0, (t - (tSettle - 0.6)) / 1.6));
-          fresh.followPath(down.frameAt, s0, { headForward: faceAlong(down, s0, 1.1), headWeight: w, settle: e * e * (3 - 2 * e) });
+          // 降落时脸朝观者、龙首领着身体；进入尾根后顺着身形游上去，龙首渐渐回到静止朝向
+          const s0 = downTime(t - tDownStart);
+          const w = 1 - THREE.MathUtils.smoothstep(s0, sTailIn - 300, sTailIn + 200);
+          fresh.followPath(down.frameAt, s0, { headForward: faceAlong(down, s0, 1.1), headWeight: w });
         }
       });
+      // 跳过时动画直接到终点，可能还没走到化形那一刻：在这里补上交接
+      if (!swapped) {
+        old.root.visible = false;
+        fresh.root.visible = true;
+        onEvolve?.();
+      }
       grown.forEach(g => fresh.setGrow(g.slot, 1));
       fresh.setThick(1); fresh.setCharge(0); fresh.setSweep(-1);
       sparkMat.opacity = 0; pillarMat.opacity = 0; gate.setGemGlow(0);

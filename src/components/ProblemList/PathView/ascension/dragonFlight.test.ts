@@ -65,6 +65,27 @@ describe('dragonFlight', () => {
     expect(inPlane / checked).toBeGreaterThan(0.85);   // 只在刚出迎面段时短暂回正
   });
 
+  test('a landing path ends exactly on the new resting body, so the dragon needs no settling', () => {
+    const to = spineSamples(t => spineFrame(curve, t), p => p.multiplyScalar(1.2));
+    const path = buildFlightPath(null, [new THREE.Vector3(0, 2700, 420), new THREE.Vector3(-300, 1300, 430), new THREE.Vector3(-500, -600, 300)], to);
+    const bodyLen = curve.getLength() * 1.2;
+    // 龙首在终点时，身体每一处都落在静止身形上
+    for (const t of [0, 0.25, 0.5, 0.75, 1]) {
+      const f = path.frameAt(path.length - (1 - t) * bodyLen);
+      const rest = to[Math.round(t * (to.length - 1))];
+      expect(f.p.distanceTo(rest.p)).toBeLessThan(bodyLen * 0.004);
+      expect(f.D.dot(rest.D)).toBeGreaterThan(0.995);
+    }
+    // 接入身形处没有突然扭转
+    let maxTwist = 0;
+    for (let s = 0; s < path.length - 1; s += 0.5) {
+      const a = path.frameAt(s), b = path.frameAt(s + 0.5);
+      const carried = a.D.clone().addScaledVector(b.T, -a.D.dot(b.T)).normalize();
+      maxTwist = Math.max(maxTwist, carried.angleTo(b.D));
+    }
+    expect(maxTwist).toBeLessThan(0.03);
+  });
+
   test('a path with no resting body starts at its first control point', () => {
     const path = buildFlightPath(null, [new THREE.Vector3(0, 3000, 400), new THREE.Vector3(-100, 1500, 420), new THREE.Vector3(0, 600, 300)]);
     expect(path.headS).toBe(0);

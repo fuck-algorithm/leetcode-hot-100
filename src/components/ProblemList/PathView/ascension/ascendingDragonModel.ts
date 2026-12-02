@@ -22,6 +22,8 @@ export const ASCENDING_SPINE: P3[] = [
 export const HIND_LIMB_T = 0.37;
 export const FORE_LIMB_T = 0.69;
 const HEAD_SCALE = 108;
+/** 飞行中龙首相对颈端的最大偏转（弧度） */
+const MAX_HEAD_TURN = 1.48;
 const HEAD_SOCKET: P3 = [0, 0.5, -0.72];
 const NECK_END_R = 0.4 * HEAD_SCALE;
 
@@ -107,8 +109,6 @@ export interface FollowOptions {
   headForward?: THREE.Vector3;
   /** 0 = 龙首保持与身体的静止相对角度，1 = 完全朝 headForward */
   headWeight?: number;
-  /** 0–1：落位进度，从龙首往尾依次回到静止身形 */
-  settle?: number;
   /** 沿路径排开的身长（世界单位），缺省为本形态身长：化形时从旧身长长到新身长 */
   bodyLength?: number;
 }
@@ -169,7 +169,8 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
     return m;
   };
   const ATTR: InkOptions = { move: 'attr', part: 'attr' };
-  const skin = mat({ color: '#9a5f10', roughness: 0.4, metalness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.35, envMapIntensity: 0.7 }, ATTR);
+  // 鳞下皮肤与鳞片同一路金色：飞行中颈端露出时不显成一截深褐的杆
+  const skin = mat({ color: '#c08a2a', roughness: 0.38, metalness: 0.6, clearcoat: 0.3, clearcoatRoughness: 0.35, envMapIntensity: 0.8 }, ATTR);
   const scaleMat = mat({ color: '#ffffff', vertexColors: true, roughness: 0.3, metalness: 0.62, clearcoat: 0.4, clearcoatRoughness: 0.25, side: THREE.DoubleSide, envMapIntensity: 0.8 }, ATTR);
   const bellyMat = mat({ color: '#ffffff', vertexColors: true, roughness: 0.5, metalness: 0.15, clearcoat: 0.25, envMapIntensity: 0.5 }, ATTR);
   const spikeMat = mat({ color: '#a8701e', roughness: 0.32, metalness: 0.72, clearcoat: 0.4, envMapIntensity: 0.9 }, ATTR);
@@ -271,6 +272,7 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
     const dummy = new THREE.Object3D();
     const base = new THREE.Color('#d99a1e'), hi = new THREE.Color('#f3c95a'), dark = new THREE.Color('#8a520c');
     let row = 0;
+    // 鳞片铺到颈端前一点：再往后会从静止龙首的头顶冒出来（颈端露出时由同为金色的皮肤兜底）
     for (let s = 6; s < length * 0.985; row++) {
       const t = s / length, r = radiusAt(t);
       const step = Math.max(3.6, r * 0.4);
@@ -608,6 +610,8 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
   const headLines: THREE.Object3D[] = [];
   // 龙首自带的一截颈部（颈鳞、颈褶）与龙首刚性相连：飞行中龙首转向时它会从头后戳出，飞行时一并藏起
   head.root.traverse(o => { if (o instanceof THREE.LineSegments || o.name === 'neck-scales' || o.name === 'neck-fold') headLines.push(o); });
+  // 落位后恢复成原本的显隐（颈鳞在静止时本就不显示，不能一律打开）
+  const headLinesShown = headLines.map(o => o.visible);
   // 飞行与生长在着色器里移动顶点，几何包围盒不再可靠：不做视锥剔除
   root.traverse(o => { o.frustumCulled = false; });
   let disposed = false;
@@ -657,7 +661,6 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
       const d = uniforms.uDeformTex.value.image.data as unknown as Float32Array;
       const k = root.scale.x, Lw = opts.bodyLength ?? length * k;
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3();
-      const id = new THREE.Quaternion();
       // 龙首朝前进方向：头顶尽量朝上
       let headQ: THREE.Quaternion | null = null;
       if (opts.headForward && (opts.headWeight ?? 0) > 0) {
@@ -667,21 +670,19 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
         const u = upRef.addScaledVector(f, -upRef.dot(f)).normalize();
         const x = new THREE.Vector3().crossVectors(u, f).normalize();
         headQ = new THREE.Quaternion().setFromRotationMatrix(m.makeBasis(x, u, f)).multiply(restQuat.clone().invert());
+        // 龙首相对颈端最多偏 MAX_HEAD_TURN：再多，颈部就得在一小段里急弯，弯得比自身还粗时会向内翻折
+        const fh = frameAt(s0);
+        const neckEnd = new THREE.Quaternion().setFromRotationMatrix(m.makeBasis(fh.T, fh.D, fh.L)).multiply(restQ[DEFORM_SAMPLES - 1].clone().invert());
+        const ang = neckEnd.angleTo(headQ);
+        if (ang > MAX_HEAD_TURN) headQ = neckEnd.clone().slerp(headQ, MAX_HEAD_TURN / ang);
       }
       for (let i = 0; i < DEFORM_SAMPLES; i++) {
         const t = i / (DEFORM_SAMPLES - 1);
         const f = frameAt(s0 - (1 - t) * Lw);
         q.setFromRotationMatrix(m.makeBasis(f.T, f.D, f.L)).multiply(restQ[i].clone().invert());
         // 颈部最后一段随龙首转向逐渐弯过去：颈端与龙首保持静止时的相对关系，不会从头侧戳出来
-        if (headQ) q.slerp(headQ, (opts.headWeight ?? 0) * THREE.MathUtils.smoothstep(t, 0.76, 1));
-        // 脊柱点的位置（局部）：路径上的点；落位时从龙首往尾依次沿直线移回静止位置
-        const at = f.p.clone().sub(root.position).divideScalar(k);
-        if (opts.settle) {
-          const b = THREE.MathUtils.smoothstep(opts.settle * 1.5 - (1 - t) * 0.5, 0, 1);
-          q.slerp(id, b);
-          at.lerp(restP[i], b);
-        }
-        p.copy(at).sub(restP[i].clone().applyQuaternion(q));
+        if (headQ) q.slerp(headQ, (opts.headWeight ?? 0) * THREE.MathUtils.smoothstep(t, 0.6, 1));
+        p.copy(f.p).sub(root.position).divideScalar(k).sub(restP[i].clone().applyQuaternion(q));
         d.set([p.x, p.y, p.z, 1], i * 4);
         d.set([q.x, q.y, q.z, q.w], (DEFORM_SAMPLES + i) * 4);
       }
@@ -690,7 +691,7 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
       headLines.forEach(o => { o.visible = false; });
     },
     /** 回到静止姿态 */
-    clearPath: () => { uniforms.uDeform.value = 0; headLines.forEach(o => { o.visible = true; }); },
+    clearPath: () => { uniforms.uDeform.value = 0; headLines.forEach((o, i) => { o.visible = headLinesShown[i]; }); },
     /** 化形效果：粗细倍数、蓄力金光、扫身光带位置 */
     setThick: (v: number) => { uniforms.uThick.value = v; },
     setCharge: (v: number) => { uniforms.uCharge.value = v; },

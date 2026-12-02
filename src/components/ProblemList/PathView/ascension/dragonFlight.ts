@@ -36,11 +36,17 @@ const WIGGLE_AMP = 115, WIGGLE_LENGTH = 820;
 /**
  * @param from 接在前面的静止身形（尾 → 首，世界坐标）；没有则路径从第一个控制点开始
  * @param flight 飞行控制点
+ * @param to 接在后面的静止身形（尾 → 首）：龙首最后顺着它游到原位，身体恰好躺回静止身形
  */
-export function buildFlightPath(from: SpineFrame[] | null, flight: THREE.Vector3[]): FlightPath {
+export function buildFlightPath(from: SpineFrame[] | null, flight: THREE.Vector3[], to: SpineFrame[] | null = null): FlightPath {
   const head = from ? from[from.length - 1] : null;
-  // 接在身形之后：先顺着颈部方向引出一段，避免接缝处急转
-  const pts = head ? [head.p.clone(), head.p.clone().addScaledVector(head.T, 140), ...flight] : flight.map(p => p.clone());
+  const tail = to ? to[0] : null;
+  // 接在身形之后：先顺着颈部方向引出一段；接入身形前顺着尾根方向引入一段，避免接缝处急转
+  const pts = [
+    ...(head ? [head.p.clone(), head.p.clone().addScaledVector(head.T, 140)] : []),
+    ...flight.map(p => p.clone()),
+    ...(tail ? [tail.p.clone().addScaledVector(tail.T, -320), tail.p.clone().addScaledVector(tail.T, -60), tail.p.clone()] : []),
+  ];
   const base = new THREE.CatmullRomCurve3(pts, false, 'centripetal');
   // 蛇行：沿路径叠一道画面内的横向波，起点处收为 0 以接上静止身形
   const baseLen = base.getLength();
@@ -58,7 +64,8 @@ export function buildFlightPath(from: SpineFrame[] | null, flight: THREE.Vector3
   const nB = Math.max(240, Math.ceil(curve.getLength() / 8));
   const mid: SpineFrame[] = [];
   let D = head ? head.D.clone() : new THREE.Vector3();
-  for (let j = head ? 1 : 0; j <= nB; j++) {
+  const curveLen = curve.getLength();
+  for (let j = head ? 1 : 0; j <= (tail ? nB - 1 : nB); j++) {
     const u = j / nB;
     const T = curve.getTangentAt(u).normalize();
     const S = new THREE.Vector3(-T.y, T.x, 0);
@@ -68,14 +75,18 @@ export function buildFlightPath(from: SpineFrame[] | null, flight: THREE.Vector3
     // 画面内垂直方向可用时就用它（与静止身形同一规则），否则平行移动
     const carried = D.clone().addScaledVector(T, -D.dot(T)).normalize();
     const target = carried.clone().multiplyScalar(1 - w).addScaledVector(S, w);
+    // 接入静止身形前，背向渐渐转到尾根的背向，接缝处无扭转
+    const endW = tail ? THREE.MathUtils.smoothstep(u * curveLen, curveLen - 380, curveLen - 40) : 0;
+    if (tail) target.lerp(tail.D, endW);
     target.addScaledVector(T, -target.dot(T)).normalize();
     // 向目标背向转过去，但每单位弧长最多转 MAX_ROLL：迎面飞过门洞后慢慢回正，不会猛地一拧
     const ang = Math.atan2(new THREE.Vector3().crossVectors(carried, target).dot(T), carried.dot(target));
-    const step = curve.getLength() / nB;
-    D = carried.applyAxisAngle(T, THREE.MathUtils.clamp(ang, -MAX_ROLL * step, MAX_ROLL * step)).normalize();
+    const step = curveLen / nB;
+    const lim = MAX_ROLL * step * (1 + 4 * endW);
+    D = carried.applyAxisAngle(T, THREE.MathUtils.clamp(ang, -lim, lim)).normalize();
     mid.push({ p: curve.getPointAt(u), T, D: D.clone(), L: new THREE.Vector3().crossVectors(T, D).normalize() });
   }
-  const frames = [...(from ?? []), ...mid];
+  const frames = [...(from ?? []), ...mid, ...(to ?? [])];
   const cum = [0];
   for (let i = 1; i < frames.length; i++) cum.push(cum[i - 1] + frames[i].p.distanceTo(frames[i - 1].p));
   const length = cum[cum.length - 1];
@@ -83,7 +94,7 @@ export function buildFlightPath(from: SpineFrame[] | null, flight: THREE.Vector3
   // 控制点的弧长：在飞行段里取离控制点最近的采样（蛇行偏移不大）
   const controlS = flight.map(c => {
     let best = start, bd = Infinity;
-    for (let i = start; i < frames.length; i++) {
+    for (let i = start; i < start + mid.length; i++) {
       const d = frames[i].p.distanceToSquared(c);
       if (d < bd) { bd = d; best = i; }
     }

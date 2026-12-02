@@ -227,6 +227,8 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
   const raf = useRef(0);
   const onPointerMove = useCallback((e: React.PointerEvent) => {
     if (e.pointerType !== 'mouse') return;
+    // 补播/飞行中不拾取：拾取用的是静止身形，龙不在那儿
+    if (busyRef.current) { if (label) setLabel(null); return; }
     pending.current = { x: e.clientX, y: e.clientY };
     if (raf.current) return;
     raf.current = requestAnimationFrame(() => {
@@ -238,7 +240,7 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
       scene.setHover(hit ? hit.slot : -1);
       setLabel(hit ? { slot: hit.slot, ...toLocal(hit) } : null);
     });
-  }, [toLocal]);
+  }, [toLocal, label]);
   useEffect(() => () => cancelAnimationFrame(raf.current), []);
 
   const onPointerLeave = useCallback(() => {

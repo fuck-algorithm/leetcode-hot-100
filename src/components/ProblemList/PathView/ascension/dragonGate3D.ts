@@ -298,8 +298,7 @@ export function createDragonGate() {
     plaqueMesh,
     /** 在匾额上写目标公司；不传则为空匾 */
     setPlaque: plaqueArt.draw,
-    /** 全部完成：匾额泛金光 */
-    setPlaqueGlow: (on: boolean) => { plaque.emissive.set(on ? '#ffb53a' : '#000000'); plaque.emissiveIntensity = on ? 0.08 : 0; },
+
     /** 已集齐的宝珠数 */
     setGems: (n: number) => gems.forEach((g, i) => { g.material = i < n ? gemOn : gemOff; }),
     /** 宝珠网格（嵌珠动画用） */

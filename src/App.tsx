@@ -4,6 +4,7 @@ import './App.css';
 import ProblemList from './components/ProblemList';
 import LanguageSwitcher from './components/LanguageSwitcher';
 import WeChatFloat from './components/WeChatFloat';
+import DragonSample from './components/ProblemList/PathView/ascension/DragonSample';
 import { useTranslation } from './i18n/useCustomTranslation';
 import './i18n/i18n'; // 导入 i18n 配置
 // 导入GitHub图标
@@ -78,6 +79,7 @@ const App: React.FC = () => {
           <Route path="/list" element={<ProblemList viewMode="list" />} />
           <Route path="/path" element={<ProblemList viewMode="path" />} />
           <Route path="/path/:pathId" element={<ProblemList viewMode="path" />} />
+          <Route path="/dragon-sample" element={<DragonSample />} />
         </Routes>
       </main>
       <WeChatFloat />

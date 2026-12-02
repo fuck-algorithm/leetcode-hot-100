@@ -109,8 +109,6 @@ export interface FollowOptions {
   headForward?: THREE.Vector3;
   /** 0 = 龙首保持与身体的静止相对角度，1 = 完全朝 headForward */
   headWeight?: number;
-  /** 沿路径排开的身长（世界单位），缺省为本形态身长：化形时从旧身长长到新身长 */
-  bodyLength?: number;
 }
 
 export interface DragonForm {
@@ -147,17 +145,12 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
   };
   const curve = new THREE.CatmullRomCurve3(ASCENDING_SPINE.map(p => new THREE.Vector3(...p)), false, 'centripetal');
   const length = curve.getLength();
-  // 静止标架表（局部坐标）：飞行变形与新部件生长都以它为基准
+  // 静止标架表（局部坐标）：飞行变形以它为基准
   const restP: THREE.Vector3[] = [], restQ: THREE.Quaternion[] = [];
-  {
-    const d = uniforms.uDeformTex.value.image.data as unknown as Float32Array;
-    for (let i = 0; i < DEFORM_SAMPLES; i++) {
-      const f = spineFrame(curve, i / (DEFORM_SAMPLES - 1));
-      restP.push(f.p);
-      restQ.push(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.T, f.D, f.L)));
-      d.set([f.p.x, f.p.y, f.p.z, 1], (2 * DEFORM_SAMPLES + i) * 4);
-    }
-    uniforms.uDeformTex.value.needsUpdate = true;
+  for (let i = 0; i < DEFORM_SAMPLES; i++) {
+    const f = spineFrame(curve, i / (DEFORM_SAMPLES - 1));
+    restP.push(f.p);
+    restQ.push(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.T, f.D, f.L)));
   }
   const materials: THREE.Material[] = [];
   const geometries: THREE.BufferGeometry[] = [];
@@ -612,7 +605,10 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
   head.root.traverse(o => { if (o instanceof THREE.LineSegments || o.name === 'neck-scales' || o.name === 'neck-fold') headLines.push(o); });
   // 落位后恢复成原本的显隐（颈鳞在静止时本就不显示，不能一律打开）
   const headLinesShown = headLines.map(o => o.visible);
-  // 飞行与生长在着色器里移动顶点，几何包围盒不再可靠：不做视锥剔除
+  // 龙门裁切面：所有材质共用一个，缺省远在画外（不裁切）
+  const clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, 1), 1e7);
+  materials.forEach(m => { m.clippingPlanes = [clipPlane]; });
+  // 飞行在着色器里移动顶点，几何包围盒不再可靠：不做视锥剔除
   root.traverse(o => { o.frustumCulled = false; });
   let disposed = false;
   let lifeClock = 0;
@@ -659,7 +655,7 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
      */
     followPath: (frameAt: (s: number) => SpineFrame, s0: number, opts: FollowOptions = {}) => {
       const d = uniforms.uDeformTex.value.image.data as unknown as Float32Array;
-      const k = root.scale.x, Lw = opts.bodyLength ?? length * k;
+      const k = root.scale.x, Lw = length * k;
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3();
       // 龙首朝前进方向：头顶尽量朝上
       let headQ: THREE.Quaternion | null = null;
@@ -692,13 +688,20 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
     },
     /** 回到静止姿态 */
     clearPath: () => { uniforms.uDeform.value = 0; headLines.forEach((o, i) => { o.visible = headLinesShown[i]; }); },
-    /** 化形效果：粗细倍数、蓄力金光、扫身光带位置 */
-    setThick: (v: number) => { uniforms.uThick.value = v; },
+    /** 化形效果：蓄力金光、扫身光带位置、龙门平面与门前金光 */
     setCharge: (v: number) => { uniforms.uCharge.value = v; },
     setSweep: (t: number) => { uniforms.uSweep.value = t; },
-    /** 某槽位部件的生长系数（0 缩在脊柱里 → 1 长成） */
-    setGrow: (slot: number, g: number) => { uniforms.uGrow.value[slot] = g; },
-    /** 每帧同步矩阵（着色器在龙根局部坐标里做变形与生长） */
+    setGateGlow: (gateZ: number, v: number) => { uniforms.uGateZ.value = gateZ; uniforms.uGateGlow.value = v; },
+    /**
+     * 按龙门平面裁切：'behind' 只画门后（z < gateZ）的部分，'front' 只画门前，'none' 不裁切。
+     * 每条龙的材质从建成起就带着这一个裁切面（缺省远在画外），切换时只改平面、不重编着色器。
+     */
+    setClip: (side: 'behind' | 'front' | 'none', gateZ = 0) => {
+      if (side === 'behind') clipPlane.set(new THREE.Vector3(0, 0, -1), gateZ);
+      else if (side === 'front') clipPlane.set(new THREE.Vector3(0, 0, 1), -gateZ);
+      else clipPlane.set(new THREE.Vector3(0, 0, 1), 1e7);
+    },
+    /** 每帧同步矩阵（着色器在龙根局部坐标里做变形） */
     syncMatrices: (camera: THREE.Camera) => {
       root.updateMatrixWorld();
       uniforms.uRoot.value.copy(root.matrixWorld);

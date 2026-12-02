@@ -304,6 +304,8 @@ export function createDragonGate() {
     setGems: (n: number) => gems.forEach((g, i) => { g.material = i < n ? gemOn : gemOff; }),
     /** 宝珠网格（嵌珠动画用） */
     gems,
+    /** 已嵌宝珠的额外亮度（飞升时依次闪烁） */
+    setGemGlow: (v: number) => { gemOn.emissiveIntensity = 0.9 + v; },
     dispose: () => {
       root.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
       geometries.forEach(g => g.dispose());

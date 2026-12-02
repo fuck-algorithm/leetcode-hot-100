@@ -61,6 +61,26 @@ export interface GoalPlaque { name: string; imageSrc?: string | null; text?: str
 
 const easeOutBack = (x: number) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
 
+/** 飞升光柱：竖直方向上亮下淡、左右羽化的一道光 */
+function pillarTexture() {
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 512;
+  const g = c.getContext('2d')!;
+  const img = g.createImageData(128, 512);
+  for (let y = 0; y < 512; y++) for (let x = 0; x < 128; x++) {
+    const dx = Math.abs(x - 64) / 64;
+    const across = Math.pow(Math.max(0, 1 - dx * dx), 2.2);
+    const along = Math.pow(1 - y / 512, 0.6) * Math.min(1, (512 - y) / 60);
+    const a = across * along;
+    const i = (y * 128 + x) * 4;
+    img.data[i] = 255; img.data[i + 1] = 214 - dx * 50; img.data[i + 2] = 120 - dx * 70; img.data[i + 3] = Math.min(255, a * 330);
+  }
+  g.putImageData(img, 0, 0);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
 /** 化形时的光团贴图：中心白金、外圈渐隐；ring 为一圈光环 */
 function glowTexture(ring: boolean) {
   const c = document.createElement('canvas');
@@ -262,6 +282,29 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
   const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, opacity: 0 }));
   burst.renderOrder = ring.renderOrder = 10;
   scene.add(burst, ring);
+  // 化形金星：从龙身迸出、缓缓飘落
+  const SPARKS = 140;
+  const sparkPos = new Float32Array(SPARKS * 3), sparkVel = new Float32Array(SPARKS * 3);
+  const sparkGeo = new THREE.BufferGeometry();
+  sparkGeo.setAttribute('position', new THREE.BufferAttribute(sparkPos, 3));
+  const sparkMat = new THREE.PointsMaterial({ map: glowTex, size: 34, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, color: '#ffd88a' });
+  const sparks = new THREE.Points(sparkGeo, sparkMat);
+  sparks.frustumCulled = false;
+  sparks.renderOrder = 11;
+  scene.add(sparks);
+  // 飞升光柱：从门洞直冲天顶
+  const pillarTex = pillarTexture();
+  const pillarMat = new THREE.MeshBasicMaterial({ map: pillarTex, transparent: true, opacity: 0, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+  const pillar = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), pillarMat);
+  pillar.renderOrder = 8;
+  pillar.raycast = () => {};
+  {
+    const gTop = WORLD_CENTER_Y + WORLD_HEIGHT;
+    const base = gate.root.position.y + 20;
+    pillar.scale.set(460, gTop - base, 1);
+    pillar.position.set(gate.root.position.x, (gTop + base) / 2, gate.root.position.z - 60);
+  }
+  scene.add(pillar);
 
 
   // 只在可见时渲染
@@ -404,21 +447,34 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
       ];
       const down = buildFlightPath(null, descend);
       const downTime = monotoneTimeline([[0, Ln], [1.0, (Ln + down.length) / 2], [1.9, down.length - 60], [2.3, down.length]]);
-      // 化形新长出的部件：新形态才显示的部位，以及换了爪型的四肢
+      // 化形新长出的部件：新形态才显示的部位，以及换了爪型的四肢；按爪 → 角 → 鬃与冠 → 其余依次长出
+      const GROW_DELAY: Partial<Record<PartId, number>> = {
+        hindLimbs: 0.05, graspLimb: 0.12, farLimb: 0.12, elbow: 0.3,
+        antlers: 0.28, whiskers: 0.32, spikes: 0.4, mane: 0.48, crown: 0.55, pearl: 0.62,
+      };
       const grown = (Object.keys(fresh.parts) as PartId[]).filter(part => {
         const limb = ['hindLimbs', 'graspLimb', 'farLimb', 'elbow'].includes(part);
         const changed = FORMS[next - 1].claws !== FORMS[oldStage - 1].claws;
         return partVisible(part, next, paths) && (!partVisible(part, oldStage, paths) || (limb && changed));
-      }).map(part => slots[part]).filter((x): x is number => x !== undefined);
-      grown.forEach(slot => fresh.setGrow(slot, 0));
+      }).filter(part => slots[part] !== undefined).map(part => ({ slot: slots[part]!, delay: GROW_DELAY[part] ?? 0.4 }));
+      grown.forEach(g => fresh.setGrow(g.slot, 0));
+      // 体型：化形瞬间与旧龙同粗同长，随后长成新形态
+      const fOld = FORMS[oldStage - 1], fNew = FORMS[next - 1];
+      const thickFrom = (fOld.scale * fOld.girth) / (fNew.scale * fNew.girth);
+      const Lo = old.worldLength();
       const toCam = new THREE.Vector3(0, 0, 1);
       const faceAlong = (path: typeof up, s0: number, toward = 0.45) => path.frameAt(s0).T.clone().addScaledVector(toCam, toward);
       flying = true;
       old.followPath(up.frameAt, up.headS);
       const tEvolve = 2.85, tUpEnd = 5.6, tDownStart = 5.65, tSettle = tDownStart + 2.3, T = tSettle + 1.0;
       let swapped = false;
+      const pillarAt = (t: number) => THREE.MathUtils.smoothstep(t, 4.7, 5.1) * (1 - THREE.MathUtils.smoothstep(t, 5.9, 6.7));
       await run(T, k => {
         const t = k * T;
+        // 飞升光柱与宝珠闪烁：龙冲出画面上方时亮起，降临前散去
+        const pv = pillarAt(t);
+        pillarMat.opacity = pv;
+        gate.setGemGlow(pv * (1.2 + 0.8 * Math.sin(t * 14)));
         if (t <= tUpEnd) {
           const s0 = upTime(t);
           if (!swapped && t >= tEvolve) {
@@ -427,18 +483,41 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
             fresh.root.visible = true;
             dragon = fresh; stage = next;
             onEvolve?.();
+            // 金星从身上迸出
+            for (let i = 0; i < SPARKS; i++) {
+              const p = up.frameAt(s0 - Lo * Math.random() * 0.8).p;
+              sparkPos.set([p.x, p.y, p.z], i * 3);
+              const v = new THREE.Vector3(Math.random() - 0.5, Math.random() - 0.3, Math.random() - 0.5).normalize().multiplyScalar(120 + Math.random() * 380);
+              sparkVel.set([v.x, v.y, v.z], i * 3);
+            }
           }
           const who = swapped ? fresh : old;
-          who.followPath(up.frameAt, s0, { headForward: faceAlong(up, s0, 0.9), headWeight: THREE.MathUtils.smoothstep(t, 0.6, 1.6) });
+          // 成长：粗细与身长从旧形态长到新形态
+          const g = swapped ? easeOutBack(Math.min(1, (t - tEvolve) / 1.0)) : 0;
+          const bodyLength = swapped ? Lo + (Ln - Lo) * g : undefined;
+          if (swapped) fresh.setThick(thickFrom + (1 - thickFrom) * g);
+          who.followPath(up.frameAt, s0, { headForward: faceAlong(up, s0, 0.9), headWeight: THREE.MathUtils.smoothstep(t, 0.6, 1.6), bodyLength });
+          // 蓄力：圈顶前全身渐亮；化形后余光渐散，一道光带从头扫到尾
+          old.setCharge(THREE.MathUtils.smoothstep(t, tEvolve - 0.75, tEvolve));
           if (swapped) {
             const e = Math.min(1, (t - tEvolve) / 1.2);
+            fresh.setCharge(Math.max(0, 1 - (t - tEvolve) / 1.4));
+            fresh.setSweep(t - tEvolve < 1.25 ? 1.05 - (t - tEvolve - 0.15) * 1.1 : -1);
             const at = up.frameAt(s0 - Ln * 0.12).p;
             burst.position.copy(at); ring.position.copy(at);
             burst.scale.setScalar(240 + 520 * Math.sin(Math.min(1, e * 1.5) * Math.PI / 2));
             (burst.material as THREE.SpriteMaterial).opacity = 0.75 * (e < 0.12 ? e / 0.12 : Math.max(0, 1 - (e - 0.12) / 0.88));
             ring.scale.setScalar(280 + 1300 * e);
             (ring.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - e) * 0.65;
-            grown.forEach(slot => fresh.setGrow(slot, easeOutBack(Math.min(1, Math.max(0, (t - tEvolve - 0.1) / 0.9)))));
+            grown.forEach(gp => fresh.setGrow(gp.slot, easeOutBack(Math.min(1, Math.max(0, (t - tEvolve - gp.delay) / 0.7)))));
+            // 金星：向外迸散、渐慢、下坠、淡出
+            const st = t - tEvolve, dtS = 1 / 30;
+            for (let i = 0; i < SPARKS; i++) {
+              sparkVel[i * 3 + 1] -= 160 * dtS;
+              for (let a = 0; a < 3; a++) { sparkVel[i * 3 + a] *= 0.965; sparkPos[i * 3 + a] += sparkVel[i * 3 + a] * dtS; }
+            }
+            sparkGeo.attributes.position.needsUpdate = true;
+            sparkMat.opacity = st < 0.1 ? st / 0.1 : Math.max(0, 1 - (st - 0.1) / 1.6);
           }
         } else if (t < tDownStart) {
           fresh.followPath(up.frameAt, up.length + Ln);   // 已在画外
@@ -450,7 +529,9 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
           fresh.followPath(down.frameAt, s0, { headForward: faceAlong(down, s0, 1.1), headWeight: w, settle: e * e * (3 - 2 * e) });
         }
       });
-      grown.forEach(slot => fresh.setGrow(slot, 1));
+      grown.forEach(g => fresh.setGrow(g.slot, 1));
+      fresh.setThick(1); fresh.setCharge(0); fresh.setSweep(-1);
+      sparkMat.opacity = 0; pillarMat.opacity = 0; gate.setGemGlow(0);
       (burst.material as THREE.SpriteMaterial).opacity = 0;
       (ring.material as THREE.SpriteMaterial).opacity = 0;
       fresh.clearPath();
@@ -511,7 +592,8 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
       window.removeEventListener('blur', onLeave);
       gate.dispose();
       dragon.dispose();
-      glowTex.dispose(); ringTex.dispose();
+      glowTex.dispose(); ringTex.dispose(); pillarTex.dispose();
+      sparkGeo.dispose(); sparkMat.dispose(); pillarMat.dispose(); pillar.geometry.dispose();
       (burst.material as THREE.SpriteMaterial).dispose();
       (ring.material as THREE.SpriteMaterial).dispose();
       cloudTex.dispose(); cloudMat.dispose(); cloudGeo.dispose();

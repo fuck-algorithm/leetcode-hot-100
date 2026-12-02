@@ -39,6 +39,12 @@ export interface InkUniforms {
   uViewInv: { value: THREE.Matrix4 };
   /** 各槽位部件的生长系数：1 为长成，0 缩回脊柱（化形时新部件从身上长出） */
   uGrow: { value: Float32Array };
+  /** 整条龙的粗细倍数（化形时从旧形态的粗细长到新形态） */
+  uThick: { value: number };
+  /** 蓄力金光 0–1：全身泛金、轮廓发亮 */
+  uCharge: { value: number };
+  /** 沿脊柱流过的一道光带所在的 t；小于 -0.5 时关闭 */
+  uSweep: { value: number };
 }
 
 /** 脊柱变形表沿 t 的采样数 */
@@ -69,6 +75,9 @@ export function createInkUniforms(): InkUniforms {
     uRootInv: { value: new THREE.Matrix4() },
     uViewInv: { value: new THREE.Matrix4() },
     uGrow: { value: new Float32Array(SLOT_COUNT).fill(1) },
+    uThick: { value: 1 },
+    uCharge: { value: 0 },
+    uSweep: { value: -1 },
   };
 }
 
@@ -104,6 +113,8 @@ uniform mat4 uRoot;
 uniform mat4 uRootInv;
 uniform mat4 uViewInv;
 uniform float uGrow[${SLOT_COUNT}];
+uniform float uThick;
+varying float vBodyT;
 ${moveAttr ? 'attribute float aSpineT;' : 'uniform float uMoveT;'}
 vec3 qrot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
 // 按 t 线性插值两个相邻采样（texelFetch，不依赖浮点纹理过滤）
@@ -130,8 +141,9 @@ vPart = ${partAttr ? 'aPart' : 'uPart'};`)
 {
   float mt = ${moveAttr ? 'aSpineT' : 'uMoveT'};
   // 生长：新部件从所接的脊柱点长出；沿飞行路径变形：每个点按其脊柱位置 t 取该处的刚体变换（龙根局部坐标）
-  float grow = uGrow[int(vPart.x + 0.5)];
-  if ((uDeform > 0.5 || grow < 0.999) && mt >= 0.0) {
+  float grow = uGrow[int(vPart.x + 0.5)] * uThick;
+  vBodyT = mt;
+  if ((uDeform > 0.5 || abs(grow - 1.0) > 0.001) && mt >= 0.0) {
     vec3 tr; vec4 q; vec3 rest;
     deformAt(mt, tr, q, rest);
     vec3 local = (uRootInv * (uViewInv * mvPosition)).xyz;
@@ -151,6 +163,9 @@ vPart = ${partAttr ? 'aPart' : 'uPart'};`)
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>
 varying vec3 vPart;
+varying float vBodyT;
+uniform float uCharge;
+uniform float uSweep;
 uniform float uFill[${SLOT_COUNT}];
 uniform float uFrom[${SLOT_COUNT}];
 uniform float uFlash;
@@ -185,6 +200,11 @@ uniform vec3 uGlow;`)
   gl_FragColor.rgb += uGlow * isHover * (0.12 + 0.5 * edge);
   gl_FragColor.rgb += uGlow * isNext * (1.0 - isHover) * (0.45 + 0.55 * sin(uTime * 2.6)) * (0.25 + 0.6 * edge);
   gl_FragColor.rgb += uGlow * isNew * uFlash * (0.5 + 0.8 * edge);
+  // 化形：蓄力时全身泛金、沿身体流动的微光；化形后一道光带从头扫到尾
+  float shimmer = 0.5 + 0.5 * sin(vBodyT * 60.0 - uTime * 9.0);
+  gl_FragColor.rgb += uGlow * uCharge * (0.22 + 0.55 * edge + 0.25 * shimmer);
+  float sweep = uSweep > -0.5 ? exp(-pow((vBodyT - uSweep) / 0.045, 2.0)) : 0.0;
+  gl_FragColor.rgb += vec3(1.0, 0.93, 0.7) * sweep * (0.55 + 0.7 * edge);
 }`);
   };
   material.customProgramCacheKey = () => `ink-gold-${moveAttr ? 'ma' : 'mu'}-${partAttr ? 'pa' : 'pu'}`;

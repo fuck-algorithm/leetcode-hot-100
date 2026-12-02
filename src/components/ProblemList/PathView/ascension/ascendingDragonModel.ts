@@ -109,6 +109,8 @@ export interface FollowOptions {
   headWeight?: number;
   /** 0–1：落位进度，从龙首往尾依次回到静止身形 */
   settle?: number;
+  /** 沿路径排开的身长（世界单位），缺省为本形态身长：化形时从旧身长长到新身长 */
+  bodyLength?: number;
 }
 
 export interface DragonForm {
@@ -604,7 +606,8 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
 
   // 虹膜纤维是线段（不走变形着色器）：飞行时藏起，落位后再显示
   const headLines: THREE.Object3D[] = [];
-  head.root.traverse(o => { if (o instanceof THREE.LineSegments) headLines.push(o); });
+  // 龙首自带的一截颈部（颈鳞、颈褶）与龙首刚性相连：飞行中龙首转向时它会从头后戳出，飞行时一并藏起
+  head.root.traverse(o => { if (o instanceof THREE.LineSegments || o.name === 'neck-scales' || o.name === 'neck-fold') headLines.push(o); });
   // 飞行与生长在着色器里移动顶点，几何包围盒不再可靠：不做视锥剔除
   root.traverse(o => { o.frustumCulled = false; });
   let disposed = false;
@@ -652,7 +655,7 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
      */
     followPath: (frameAt: (s: number) => SpineFrame, s0: number, opts: FollowOptions = {}) => {
       const d = uniforms.uDeformTex.value.image.data as unknown as Float32Array;
-      const k = root.scale.x, Lw = length * k;
+      const k = root.scale.x, Lw = opts.bodyLength ?? length * k;
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3();
       const id = new THREE.Quaternion();
       // 龙首朝前进方向：头顶尽量朝上
@@ -669,7 +672,8 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
         const t = i / (DEFORM_SAMPLES - 1);
         const f = frameAt(s0 - (1 - t) * Lw);
         q.setFromRotationMatrix(m.makeBasis(f.T, f.D, f.L)).multiply(restQ[i].clone().invert());
-        if (headQ && i === DEFORM_SAMPLES - 1) q.slerp(headQ, opts.headWeight ?? 0);
+        // 颈部最后一段随龙首转向逐渐弯过去：颈端与龙首保持静止时的相对关系，不会从头侧戳出来
+        if (headQ) q.slerp(headQ, (opts.headWeight ?? 0) * THREE.MathUtils.smoothstep(t, 0.76, 1));
         // 脊柱点的位置（局部）：路径上的点；落位时从龙首往尾依次沿直线移回静止位置
         const at = f.p.clone().sub(root.position).divideScalar(k);
         if (opts.settle) {
@@ -687,6 +691,10 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
     },
     /** 回到静止姿态 */
     clearPath: () => { uniforms.uDeform.value = 0; headLines.forEach(o => { o.visible = true; }); },
+    /** 化形效果：粗细倍数、蓄力金光、扫身光带位置 */
+    setThick: (v: number) => { uniforms.uThick.value = v; },
+    setCharge: (v: number) => { uniforms.uCharge.value = v; },
+    setSweep: (t: number) => { uniforms.uSweep.value = t; },
     /** 某槽位部件的生长系数（0 缩在脊柱里 → 1 长成） */
     setGrow: (slot: number, g: number) => { uniforms.uGrow.value[slot] = g; },
     /** 每帧同步矩阵（着色器在龙根局部坐标里做变形与生长） */

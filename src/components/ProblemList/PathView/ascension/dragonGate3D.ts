@@ -233,12 +233,27 @@ export function createDragonGate() {
     roof(60, 28, 30, cx, 194);
     queti(s * (178 - 9), 145, s > 0 ? -1 : 1);
   }
+  // 额垫板上一排 14 个宝珠槽：每条路径完成嵌一颗，集齐龙门开启
+  const gemOn = m({ color: '#ffd77a', roughness: 0.12, metalness: 0.3, clearcoat: 1, emissive: new THREE.Color('#ffae2e'), emissiveIntensity: 0.9 });
+  const gemOff = m({ color: '#3a2a1c', roughness: 0.7, metalness: 0.2 });
+  const gemGeo = new THREE.SphereGeometry(3.2, 20, 14);
+  const ringGeo = new THREE.TorusGeometry(3.8, 0.8, 8, 20);
+  const gems = Array.from({ length: 14 }, (_, i) => {
+    // 两侧次楼屋面会遮住门楣两端，宝珠只排在明间可见的一段
+    const x = -63 + i * (126 / 13);
+    add(ringGeo, gold, x, 201, 5.4);
+    return add(gemGeo, gemOff, x, 201, 5);
+  });
   root.traverse(o => { if (o instanceof THREE.Mesh) { o.castShadow = false; o.receiveShadow = false; } });
 
   return {
     root,
     /** 匾额中心（局部坐标），日后放目标公司标识。 */
     plaqueCenter: new THREE.Vector3(0, 165, 12),
+    /** 已集齐的宝珠数 */
+    setGems: (n: number) => gems.forEach((g, i) => { g.material = i < n ? gemOn : gemOff; }),
+    /** 宝珠网格（嵌珠动画用） */
+    gems,
     dispose: () => {
       root.traverse(o => { if (o instanceof THREE.InstancedMesh) o.dispose(); });
       geometries.forEach(g => g.dispose());

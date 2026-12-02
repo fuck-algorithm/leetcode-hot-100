@@ -1,9 +1,9 @@
 import * as THREE from 'three';
 import { createChineseDragonModel, taperedTube } from '../trail/chineseDragonModel';
 import { dragonPalette } from '../trail/dragonPalette';
-import { applyInkGold, createInkUniforms, InkOptions, padFills } from './inkGoldShader';
-import { currentSegment, isLitAt, segmentAt } from './dragonProgress';
-import { createFiveClawLimb, createLimbKit } from './fiveClawLimb';
+import { applyInkGold, createInkUniforms, HEAD_SLOT, InkOptions, LIT_SLOT, PartRef, partRef, SLOT_COUNT } from './inkGoldShader';
+import { PartId } from './dragonGrowth';
+import { ClawCount, createFiveClawLimb, createLimbKit } from './fiveClawLimb';
 
 type P3 = [number, number, number];
 
@@ -29,8 +29,15 @@ const clamp01 = (x: number) => Math.min(1, Math.max(0, x));
 const smooth = (a: number, b: number, x: number) => { const t = clamp01((x - a) / (b - a)); return t * t * (3 - 2 * t); };
 const gauss = (x: number, c: number, w: number) => Math.exp(-((x - c) * (x - c)) / (2 * w * w));
 
+/** 当前构建中的形态粗细：身躯倍数、颈根随龙首放大的倍数（仅在 createAscendingDragon 同步构建期间使用） */
+let bodyGirth = 1, neckBoost = 1;
+
 /** 粗细曲线：尾部渐细，胸胯隆起，颈部收束后与龙首颈根对接。 */
 export function radiusAt(t: number) {
+  return baseRadius(t) * (bodyGirth + (neckBoost - bodyGirth) * smooth(0.75, 0.95, t));
+}
+
+function baseRadius(t: number) {
   // 尾端不收成针，保留一截粗度接火焰尾
   let r = 9 + 31 * Math.pow(smooth(0, 0.3, t), 0.8);
   r += 3 * gauss(t, HIND_LIMB_T, 0.03) + 4 * gauss(t, FORE_LIMB_T, 0.035);
@@ -95,31 +102,61 @@ export function dragonScaleGeometry() {
   return g;
 }
 
+export interface DragonForm {
+  /** 爪数；0 = 蛟，尚未生出四肢 */
+  claws?: 0 | ClawCount;
+  /** 龙首相对放大倍数：幼体头大身短 */
+  headBoost?: number;
+  /** 身躯粗细倍数：幼体圆壮 */
+  girth?: number;
+}
+
 /**
- * @param edges 14 段在脊柱上的边界（15 个数，0→1）
- * @param fills 每段完成度 0–1
+ * @param slots 每个部位对应的路径下标（着色器槽位）；缺省的部位恒亮
+ * @param form 形态：爪数、头身比例
  */
-export function createAscendingDragon(edges: number[], fills: number[]) {
+export function createAscendingDragon(slots: Partial<Record<PartId, number>>, form: DragonForm = {}) {
+  const claws = form.claws ?? 5;
+  bodyGirth = form.girth ?? 1;
+  neckBoost = form.headBoost ?? 1;
   const root = new THREE.Group();
   root.name = 'ascending-dragon';
   const palette = dragonPalette(false);
-  const uniforms = createInkUniforms(edges, fills);
-  let fillState = fills.slice();
-  const lit = (t: number) => isLitAt(edges, fillState, t);
+  const uniforms = createInkUniforms();
+  const slotOf = (part: PartId) => slots[part] ?? LIT_SLOT;
+  const ref = (part: PartId, j: number, m: number) => partRef(slotOf(part), j, m);
+  /** 部位整件完成（小关通关）后才有生命动作 */
+  const done = (part: PartId) => uniforms.uFill.value[slotOf(part)] >= 1;
+  /** 常数归属的材质 → 槽位，供拾取 */
+  const materialSlot = new Map<THREE.Material, number>();
+  /** 按部位收集的物体，供按形态显隐 */
+  const parts: Record<PartId, THREE.Object3D[]> = {
+    tail: [], whiskers: [], body: [], belly: [], spikes: [], antlers: [], clouds: [],
+    mane: [], elbow: [], hindLimbs: [], crown: [], graspLimb: [], pearl: [], farLimb: [],
+  };
   const curve = new THREE.CatmullRomCurve3(ASCENDING_SPINE.map(p => new THREE.Vector3(...p)), false, 'centripetal');
   const length = curve.getLength();
   const materials: THREE.Material[] = [];
   const geometries: THREE.BufferGeometry[] = [];
-  const mat = (params: THREE.MeshPhysicalMaterialParameters, objectT?: number | InkOptions) => {
+  const mat = (params: THREE.MeshPhysicalMaterialParameters, opts: InkOptions) => {
     const m = new THREE.MeshPhysicalMaterial(params);
-    applyInkGold(m, uniforms, typeof objectT === 'number' ? { objT: objectT } : objectT);
+    applyInkGold(m, uniforms, opts);
+    if (opts.part !== 'attr') materialSlot.set(m, opts.part[0]);
     materials.push(m);
     return m;
   };
-  const skin = mat({ color: '#9a5f10', roughness: 0.4, metalness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.35, envMapIntensity: 0.7 });
-  const scaleMat = mat({ color: '#ffffff', vertexColors: true, roughness: 0.3, metalness: 0.62, clearcoat: 0.4, clearcoatRoughness: 0.25, side: THREE.DoubleSide, envMapIntensity: 0.8 }, { moveAttr: true });
-  const bellyMat = mat({ color: '#ffffff', vertexColors: true, roughness: 0.5, metalness: 0.15, clearcoat: 0.25, envMapIntensity: 0.5 });
-  const spikeMat = mat({ color: '#a8701e', roughness: 0.32, metalness: 0.72, clearcoat: 0.4, envMapIntensity: 0.9 });
+  const ATTR: InkOptions = { move: 'attr', part: 'attr' };
+  const skin = mat({ color: '#9a5f10', roughness: 0.4, metalness: 0.55, clearcoat: 0.3, clearcoatRoughness: 0.35, envMapIntensity: 0.7 }, ATTR);
+  const scaleMat = mat({ color: '#ffffff', vertexColors: true, roughness: 0.3, metalness: 0.62, clearcoat: 0.4, clearcoatRoughness: 0.25, side: THREE.DoubleSide, envMapIntensity: 0.8 }, ATTR);
+  const bellyMat = mat({ color: '#ffffff', vertexColors: true, roughness: 0.5, metalness: 0.15, clearcoat: 0.25, envMapIntensity: 0.5 }, ATTR);
+  const spikeMat = mat({ color: '#a8701e', roughness: 0.32, metalness: 0.72, clearcoat: 0.4, envMapIntensity: 0.9 }, ATTR);
+  /** 沿脊柱按 t 均分成 m 件 */
+  const band = (t: number, m: number, tMax = 1) => Math.min(m - 1, Math.floor(t / tMax * m));
+  const partAttr = (refs: PartRef[], instanced: boolean) => {
+    const a = new Float32Array(refs.length * 3);
+    refs.forEach((r, i) => a.set(r, i * 3));
+    return instanced ? new THREE.InstancedBufferAttribute(a, 3) : new THREE.Float32BufferAttribute(a, 3);
+  };
 
   const frames: SpineFrame[] = [];
   const SEG = Math.ceil(length / 5);
@@ -129,16 +166,18 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
   // ---- 躯干：沿中心线按扭转标架扫掠，腹面略扁，背脊略隆 ----
   {
     const sides = 36;
-    const pos: number[] = [], spineT: number[] = [], idx: number[] = [];
+    const pos: number[] = [], spineT: number[] = [], idx: number[] = [], refs: PartRef[] = [];
     for (let i = 0; i <= SEG; i++) {
       const t = i / SEG, f = frames[i], r = radiusAt(t);
       const muscle = 1 + 0.025 * Math.sin(arcLen(i) / 23);
+      const bodyRef = ref('body', band(t, 5), 5);
       for (let j = 0; j <= sides; j++) {
         const a = j / sides * Math.PI * 2;
         const c = Math.cos(a), s = Math.sin(a);
         const k = (c < 0 ? 0.9 : 1 + 0.05 * c * c) * muscle;
         pos.push(f.p.x + (f.D.x * c + f.L.x * s) * r * k, f.p.y + (f.D.y * c + f.L.y * s) * r * k, f.p.z + (f.D.z * c + f.L.z * s) * r * k);
         spineT.push(t);
+        refs.push(bodyRef);
       }
     }
     // 绕向必须让法线朝外（D×L 与切线同向），否则正面被剔除、看到的是管子内壁
@@ -149,10 +188,12 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('aSpineT', new THREE.Float32BufferAttribute(spineT, 1));
+    g.setAttribute('aPart', partAttr(refs, false));
     g.setIndex(idx);
     g.computeVertexNormals();
     geometries.push(g);
     const body = new THREE.Mesh(g, skin);
+    parts.body.push(body);
     body.name = 'ascending-body';
     root.add(body);
   }
@@ -160,7 +201,7 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
   // ---- 腹甲：腹面一整条分节甲带，每节边缘略翘起 ----
   {
     const cols = 16, half = 1.15;
-    const pos: number[] = [], spineT: number[] = [], idx: number[] = [], col: number[] = [];
+    const pos: number[] = [], spineT: number[] = [], idx: number[] = [], col: number[] = [], refs: PartRef[] = [];
     const cream = new THREE.Color('#e9c77c'), seam = new THREE.Color('#8a5a1e'), edge = new THREE.Color('#c99a3e');
     const rows = SEG;
     for (let i = 0; i <= rows; i++) {
@@ -176,6 +217,7 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
         const k = 0.9 * (1 + 0.025 * Math.sin(arcLen(i) / 23)) * (1.018 + 0.1 * Math.pow(rib, 1.6) * edgeFade);
         pos.push(f.p.x + (f.D.x * c + f.L.x * sn) * r * k, f.p.y + (f.D.y * c + f.L.y * sn) * r * k, f.p.z + (f.D.z * c + f.L.z * sn) * r * k);
         spineT.push(t);
+        refs.push(ref('belly', band(t, 9), 9));
         // 每节腹甲奶白，节间压一道深色缝，两侧边缘偏金，与鳞片区分得开
         const cc = cream.clone().lerp(edge, 1 - edgeFade).lerp(seam, s > 0.86 ? 0.75 : 0);
         col.push(cc.r, cc.g, cc.b);
@@ -189,10 +231,12 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute('aSpineT', new THREE.Float32BufferAttribute(spineT, 1));
     g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    g.setAttribute('aPart', partAttr(refs, false));
     g.setIndex(idx);
     g.computeVertexNormals();
     geometries.push(g);
     const belly = new THREE.Mesh(g, bellyMat);
+    parts.belly.push(belly);
     belly.name = 'ventral-plates';
     root.add(belly);
   }
@@ -229,16 +273,14 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
       }
       s += step;
     }
-    const spineT = new Float32Array(placements.length);
-    const moveT = new Float32Array(placements.length);
-    placements.forEach((p, i) => { spineT[i] = Math.min(1, p.t + ((i * 7919) % 97) / 97 * 0.012); moveT[i] = p.t; });
-    geo.setAttribute('aSpineT', new THREE.InstancedBufferAttribute(spineT, 1));
-    geo.setAttribute('aMoveT', new THREE.InstancedBufferAttribute(moveT, 1));
+    geo.setAttribute('aSpineT', new THREE.InstancedBufferAttribute(Float32Array.from(placements.map(p => p.t)), 1));
+    geo.setAttribute('aPart', partAttr(placements.map(p => ref('body', band(p.t, 5), 5)), true));
     geometries.push(geo);
     const scales = new THREE.InstancedMesh(geo, scaleMat, placements.length);
     placements.forEach((p, i) => { scales.setMatrixAt(i, p.m); scales.setColorAt(i, p.c); });
     scales.name = 'imbricated-scales';
     root.add(scales);
+    parts.body.push(scales);
   }
 
   // ---- 背棘：参照 #13，一排与身体同色的金色尖刺，从颈后一直排到尾尖，后掠 ----
@@ -259,26 +301,28 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
       items.push({ m: m.clone(), t });
       s += Math.max(6, r * 0.42);
     }
-    const spineT = new Float32Array(items.map(i => i.t));
-    cone.setAttribute('aSpineT', new THREE.InstancedBufferAttribute(spineT, 1));
+    cone.setAttribute('aSpineT', new THREE.InstancedBufferAttribute(Float32Array.from(items.map(i => i.t)), 1));
+    cone.setAttribute('aPart', partAttr(items.map(i => ref('spikes', band(i.t, 14, 0.93), 14)), true));
     geometries.push(cone);
     const spikes = new THREE.InstancedMesh(cone, spikeMat, items.length);
     items.forEach((it, i) => spikes.setMatrixAt(i, it.m));
     spikes.name = 'dorsal-spikes';
     root.add(spikes);
+    parts.spikes.push(spikes);
   }
 
   // ---- 火焰形毛束（尾鳍、颈鬃、肘毛） ----
   const tuftMats = new Map<string, THREE.Material>();
-  const tuftMat = (t: number, moveT = t) => {
-    const key = `${Math.round(t * 100)}:${Math.round(moveT * 100)}`;
-    if (!tuftMats.has(key)) tuftMats.set(key, mat({ color: '#c48a24', roughness: 0.38, metalness: 0.6, clearcoat: 0.3, side: THREE.DoubleSide, envMapIntensity: 0.8 }, { objT: Math.round(t * 100) / 100, moveT: Math.round(moveT * 100) / 100 }));
+  const tuftMat = (part: PartRef, moveT: number) => {
+    const mt = Math.round(moveT * 100) / 100;
+    const key = `${part.join(',')}:${mt}`;
+    if (!tuftMats.has(key)) tuftMats.set(key, mat({ color: '#c48a24', roughness: 0.38, metalness: 0.6, clearcoat: 0.3, side: THREE.DoubleSide, envMapIntensity: 0.8 }, { move: mt, part }));
     return tuftMats.get(key)!;
   };
-  const tuft = (pts: THREE.Vector3[], radius: number, t: number, parent: THREE.Object3D = root, moveT = t) => {
+  const tuft = (pts: THREE.Vector3[], radius: number, part: PartRef, moveT: number, parent: THREE.Object3D = root) => {
     const g = taperedTube(pts.map(p => [p.x, p.y, p.z] as P3), radius, 28, 10);
     geometries.push(g);
-    const m = new THREE.Mesh(g, tuftMat(t, moveT));
+    const m = new THREE.Mesh(g, tuftMat(part, moveT));
     parent.add(m);
     return m;
   };
@@ -289,6 +333,8 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
     const back = f.T.clone().negate();
     const S = new THREE.Vector3(-back.y, back.x, 0).normalize();
     tailPivot.position.copy(f.p);
+    // 幼体头大，尾鳍也相应放大：第一关第一件奖励要看得清
+    tailPivot.scale.setScalar(form.headBoost ?? 1);
     root.add(tailPivot);
     const tailGroup = new THREE.Group();
     tailGroup.name = 'flame-tail';
@@ -298,6 +344,8 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
     const tailCone = new THREE.ConeGeometry(1, 1, 7, 1);
     tailCone.translate(0, 0.5, 0);
     tailCone.setAttribute('aSpineT', new THREE.InstancedBufferAttribute(new Float32Array(9).fill(0), 1));
+    // 尾鳍三叶：左、中、右各三根为一件
+    tailCone.setAttribute('aPart', partAttr(Array.from({ length: 9 }, (_, k) => ref('tail', Math.floor(k / 3), 3)), true));
     geometries.push(tailCone);
     const tailSpikes = new THREE.InstancedMesh(tailCone, spikeMat, 9);
     const tm = new THREE.Matrix4();
@@ -311,6 +359,7 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
       tailSpikes.setMatrixAt(k, tm);
     });
     tailGroup.add(tailSpikes);
+    parts.tail.push(tailPivot);
   }
   // 颈鬃：沿颈背向后飘；颈部点亮后绕各自根部飘动
   const manes: { pivot: THREE.Group; axis: THREE.Vector3; t: number; phase: number }[] = [];
@@ -328,23 +377,25 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
       new THREE.Vector3().addScaledVector(f.D, 22).addScaledVector(f.T, -len * 0.25).addScaledVector(f.L, side * 10),
       new THREE.Vector3().addScaledVector(f.D, 34).addScaledVector(f.T, -len * 0.62).addScaledVector(f.L, side * 18),
       new THREE.Vector3().addScaledVector(f.D, 26 + (k % 2) * 14).addScaledVector(f.T, -len).addScaledVector(f.L, side * 22),
-    ], 5 + (k % 3), Math.round(t * 100) / 100, pivot);
+    ], 5 + (k % 3), ref('mane', Math.floor(k * 8 / 18), 9), t, pivot);
     manes.push({ pivot, axis: f.T.clone(), t, phase: k * 0.7 });
+    parts.mane.push(pivot);
   }
 
   // ---- 四肢：肩胯处长出，五爪；前爪之一擒珠 ----
   const kit = createLimbKit();
-  const limbs: { root: THREE.Group; animate: (s: number, p: number, a: number) => void; t: number }[] = [];
-  const limbMats = (t: number) => {
-    const o = { objT: t };
-    return {
-      skin: mat({ color: '#b07a1c', roughness: 0.36, metalness: 0.62, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 0.85 }, o),
-      scute: mat({ color: '#d29a2e', roughness: 0.3, metalness: 0.65, clearcoat: 0.35, side: THREE.DoubleSide, envMapIntensity: 0.7 }, o),
-      talon: mat({ color: '#ffffff', vertexColors: true, roughness: 0.25, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.2 }, o),
-    };
-  };
+  const limbs: { root: THREE.Group; animate: (s: number, p: number, a: number) => void; t: number; part: PartId }[] = [];
+  /** 一只肢体三件：皮、甲、爪甲；part 部位从第 j0 件起，共 m 件 */
+  const limbMats = (t: number, part: PartId, j0: number, m: number) => ({
+    skin: mat({ color: '#b07a1c', roughness: 0.36, metalness: 0.62, clearcoat: 0.35, clearcoatRoughness: 0.3, envMapIntensity: 0.85 }, { move: t, part: ref(part, j0, m) }),
+    scute: mat({ color: '#d29a2e', roughness: 0.3, metalness: 0.65, clearcoat: 0.35, side: THREE.DoubleSide, envMapIntensity: 0.7 }, { move: t, part: ref(part, j0 + 1, m) }),
+    talon: mat({ color: '#ffffff', vertexColors: true, roughness: 0.25, metalness: 0.15, clearcoat: 0.8, clearcoatRoughness: 0.2 }, { move: t, part: ref(part, j0 + 2, m) }),
+  });
+  // 肘毛：除擒珠臂外每臂三束，六件（二分查找）
+  const elbowTotal = 3 * (claws === 5 ? 3 : 4);
+  let elbowIndex = 0;
   const PEARL_R = 34;
-  const placeLimb = (t: number, side: 1 | -1, scale: number, opts: { reach?: THREE.Vector3; grasp?: boolean; splay?: number; trail?: number; dir?: THREE.Vector3 } = {}) => {
+  const placeLimb = (t: number, side: 1 | -1, scale: number, owner: { part: PartId; j0: number; m: number }, opts: { reach?: THREE.Vector3; grasp?: boolean; splay?: number; trail?: number; dir?: THREE.Vector3 } = {}) => {
     const f = spineFrame(curve, t), r = radiusAt(t);
     // 画面内朝外的方向：肢体从身体这一侧的轮廓边长出去，绝不横穿躯干
     const outward = opts.dir
@@ -367,7 +418,7 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
       const local = opts.reach.clone().sub(anchor).applyMatrix4(new THREE.Matrix4().extractRotation(basis).invert()).divideScalar(scale);
       pose = { kind: 'grasp', center: local, radius: PEARL_R / scale };
     }
-    const limb = createFiveClawLimb(kit, limbMats(t), pose);
+    const limb = createFiveClawLimb(kit, limbMats(t, owner.part, owner.j0, owner.m), pose, claws || 5);
     limb.root.quaternion.setFromRotationMatrix(basis);
     limb.root.scale.setScalar(scale);
     limb.root.position.copy(anchor);
@@ -383,28 +434,33 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
         base.clone().addScaledVector(dir, len * 0.35).addScaledVector(side, 3),
         base.clone().addScaledVector(dir, len * 0.7).addScaledVector(side, -1),
         base.clone().addScaledVector(dir, len).addScaledVector(side, 5),
-      ], 4.2 - Math.abs(k - 1) * 0.8, Math.round(t * 100) / 100, limb.root);
+      ], 4.2 - Math.abs(k - 1) * 0.8, ref('elbow', Math.floor(elbowIndex++ * 6 / elbowTotal), 6), t, limb.root);
+      parts.elbow.push(limb.root.children[limb.root.children.length - 1]);
     }
     root.add(limb.root);
-    limbs.push({ ...limb, t });
+    parts[owner.part].push(limb.root);
+    limbs.push({ ...limb, t, part: owner.part });
     return limb;
   };
-  placeLimb(HIND_LIMB_T, 1, 1.65, { splay: 0.9, trail: 0.3 });
-  placeLimb(HIND_LIMB_T + 0.012, -1, 1.55, { splay: 0.75, trail: 0.3 });
+  placeLimb(HIND_LIMB_T, 1, 1.65, { part: 'hindLimbs', j0: 0, m: 6 }, { splay: 0.9, trail: 0.3 });
+  placeLimb(HIND_LIMB_T + 0.012, -1, 1.55, { part: 'hindLimbs', j0: 3, m: 6 }, { splay: 0.75, trail: 0.3 });
   const foreA = spineFrame(curve, FORE_LIMB_T);
   // 珠位：前臂伸展后掌心正前方，距离按臂长折算
   const anchorA = foreA.p.clone().addScaledVector(foreA.L, radiusAt(FORE_LIMB_T) * 0.55);
   const reachDir = new THREE.Vector3(250, 50, 90).normalize();
   const FORE_SCALE = 1.85;
   const grip = anchorA.clone().addScaledVector(reachDir, 76 * FORE_SCALE + PEARL_R * 0.9);
-  placeLimb(FORE_LIMB_T, 1, FORE_SCALE, { reach: grip, grasp: true });
+  // 五爪龙才擒珠；之前的形态前爪向珠位方向张开探出
+  const graspOwner = { part: 'graspLimb' as PartId, j0: 0, m: 3 };
+  if (claws === 5) placeLimb(FORE_LIMB_T, 1, FORE_SCALE, graspOwner, { reach: grip, grasp: true });
+  else placeLimb(FORE_LIMB_T, 1, FORE_SCALE, graspOwner, { splay: 1, dir: reachDir.clone().add(new THREE.Vector3(0, 0.2, 0)) });
   // 另一只前爪：与擒珠爪相对，向左上方张开探爪，略在身后
-  placeLimb(FORE_LIMB_T + 0.01, -1, 1.7, { splay: 1.1, dir: new THREE.Vector3(-0.8, 0.45, -0.3) });
+  placeLimb(FORE_LIMB_T + 0.01, -1, 1.7, { part: 'farLimb', j0: 0, m: 3 }, { splay: 1.1, dir: new THREE.Vector3(-0.8, 0.45, -0.3) });
 
   // ---- 龙珠 ----
   const pearlGroup = new THREE.Group();
   pearlGroup.name = 'dragon-pearl';
-  const pearlMat = mat({ color: '#fff2c9', roughness: 0.12, metalness: 0.05, clearcoat: 1, emissive: new THREE.Color('#ffb53a'), emissiveIntensity: 0.55 }, { objT: 0.82, moveT: FORE_LIMB_T });
+  const pearlMat = mat({ color: '#fff2c9', roughness: 0.12, metalness: 0.05, clearcoat: 1, emissive: new THREE.Color('#ffb53a'), emissiveIntensity: 0.55 }, { move: FORE_LIMB_T, part: ref('pearl', 0, 7) });
   const pearlGeo = new THREE.SphereGeometry(PEARL_R, 48, 32);
   geometries.push(pearlGeo);
   const pearl = new THREE.Mesh(pearlGeo, pearlMat);
@@ -418,10 +474,11 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
       dir.clone().multiplyScalar(PEARL_R + 14).addScaledVector(side, 10),
       dir.clone().multiplyScalar(PEARL_R + 30).addScaledVector(side, 5),
       dir.clone().multiplyScalar(PEARL_R + 46).addScaledVector(side, -8),
-    ], 3.6, 0.82, pearlGroup, FORE_LIMB_T);
+    ], 3.6, ref('pearl', k + 1, 7), FORE_LIMB_T, pearlGroup);
   }
   pearlGroup.position.copy(grip);
   root.add(pearlGroup);
+  parts.pearl.push(pearlGroup);
 
   // ---- 龙首：沿用现有雕塑，按颈端标架定向（侧面，略仰） ----
   const head = createChineseDragonModel(false, { includeNeck: false });
@@ -447,7 +504,33 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
     if (pm.color && maneKeys.has(pm.color.getHex())) { pm.color.set(pm.color.getHex() === new THREE.Color(palette.mane).getHex() ? '#a8721c' : '#d9a23c'); pm.metalness = 0.55; pm.roughness = 0.4; }
     if (pm.color && pm.color.getHex() === 0xffffff) pm.metalness = 0.55;
     if (pm.color && pm.color.getHex() === new THREE.Color('#f2d99b').getHex()) { pm.color.set('#d8aa48'); pm.metalness = 0.65; pm.roughness = 0.3; }
-    applyInkGold(m, uniforms, { objT: 1 });
+  });
+  // 龙首各件归属：须（双指针）、角（二叉树：角根 → 主干 → 前叉 → 外叉 → 角尖）、头鬃（回溯末件），其余随龙首
+  const HEAD_PARTS: Record<string, [PartId, number, number]> = {
+    'whisker-near': ['whiskers', 0, 4], 'whisker-follicle': ['whiskers', 0, 4], 'whisker-far': ['whiskers', 1, 4],
+    'whisker-lower': ['whiskers', 2, 4], 'cheek-horn': ['whiskers', 3, 4],
+    'horn-root': ['antlers', 0, 5], 'antler-near': ['antlers', 1, 5], 'antler-far': ['antlers', 1, 5],
+    'antler-forward-prong': ['antlers', 2, 5], 'antler-outer-prong': ['antlers', 3, 5], 'antler-dark-tip': ['antlers', 4, 5],
+    'mane-hair-batch': ['mane', 8, 9],
+  };
+  const headClones = new Map<string, THREE.Material>();
+  const inkFor = (m: THREE.Material, part: PartRef) => {
+    const key = `${m.uuid}|${part.join(',')}`;
+    if (!headClones.has(key)) {
+      const c = m.clone();
+      applyInkGold(c, uniforms, { move: 1, part });
+      materialSlot.set(c, part[0]);
+      materials.push(c);
+      headClones.set(key, c);
+    }
+    return headClones.get(key)!;
+  };
+  head.root.traverse(o => {
+    if (!(o instanceof THREE.Mesh)) return;
+    const spec = HEAD_PARTS[o.name];
+    const part: PartRef = spec ? ref(spec[0], spec[1], spec[2]) : [HEAD_SLOT, 1, 1];
+    o.material = Array.isArray(o.material) ? o.material.map(m => inkFor(m, part)) : inkFor(o.material, part);
+    if (spec) parts[spec[0]].push(o);
   });
   const end = spineFrame(curve, 1);
   // 龙门在龙与观者之间：龙首正面朝向观者、微仰，正穿过门洞迎面飞来
@@ -457,7 +540,7 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
   const restQuat = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, up, forward));
   head.root.quaternion.copy(restQuat);
   // 吻部略拉长，不过度变形
-  const headScale = new THREE.Vector3(HEAD_SCALE * 0.96, HEAD_SCALE * 0.96, HEAD_SCALE * 1.08);
+  const headScale = new THREE.Vector3(HEAD_SCALE * 0.96, HEAD_SCALE * 0.96, HEAD_SCALE * 1.08).multiplyScalar(form.headBoost ?? 1);
   head.root.scale.copy(headScale);
   const pivot = new THREE.Vector3(...HEAD_SOCKET).multiply(headScale);
   // 头后一圈向后炸开的金刺冠，取代软塌的毛发轮廓
@@ -466,7 +549,9 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
     cone.translate(0, 0.5, 0);
     geometries.push(cone);
     // 龙首部件整体用 t=1（点亮与游动都跟随龙首），不能复用按顶点取 t 的背棘材质
-    const crownMat = mat({ color: '#a8701e', roughness: 0.32, metalness: 0.72, clearcoat: 0.4, envMapIntensity: 0.9 }, { objT: 1 });
+    // 冠刺（堆）：14 根分三件，中间一件为「堆顶」
+    cone.setAttribute('aPart', partAttr(Array.from({ length: 14 }, (_, i) => ref('crown', i < 5 ? 0 : i < 9 ? 2 : 1, 3)), true));
+    const crownMat = mat({ color: '#a8701e', roughness: 0.32, metalness: 0.72, clearcoat: 0.4, envMapIntensity: 0.9 }, { move: 1, part: 'attr' });
     const crown = new THREE.InstancedMesh(cone, crownMat, 14);
     const cm = new THREE.Matrix4();
     for (let i = 0; i < 14; i++) {
@@ -482,6 +567,7 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
     }
     crown.name = 'spike-crown';
     head.root.add(crown);
+    parts.crown.push(crown);
   }
   const socketWorld = end.p.clone();
   const placeHead = () => {
@@ -497,18 +583,42 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
 
   let disposed = false;
   let lifeClock = 0;
+  let awake = false;
   return {
-    root, curve, uniforms, head, pearl: pearlGroup, length, edges,
-    /** 供射线拾取：龙身主体网格，顶点带 aSpineT */
-    pickMesh: root.getObjectByName('ascending-body') as THREE.Mesh,
-    segmentAt: (t: number) => segmentAt(edges, t),
-    /** 每段完成度变化（真实做题进度）——只改 uniform，不重建模型 */
-    setProgress: (next: number[]) => {
-      fillState = next.slice();
-      uniforms.uSegFill.value.set(padFills(next));
-      uniforms.uCurrent.value = currentSegment(next);
+    root, curve, uniforms, head, pearl: pearlGroup, length,
+    /** 按部位收集的物体，供按形态显隐 */
+    parts,
+    /**
+     * 射线命中 → 路径槽位（0–13）；龙首本体、恒亮件返回 -1。
+     * 实例件读实例属性，扫掠件读顶点属性，其余按材质。
+     */
+    slotOfHit: (hit: THREE.Intersection): number => {
+      const o = hit.object as THREE.Mesh;
+      const attr = o.geometry?.getAttribute('aPart') as THREE.BufferAttribute | undefined;
+      let slot = -1;
+      if (attr && attr.count) {
+        const i = o instanceof THREE.InstancedMesh ? hit.instanceId ?? -1 : hit.face ? hit.face.a : -1;
+        if (i >= 0 && i < attr.count) slot = Math.round(attr.getX(i));
+      } else {
+        const m = Array.isArray(o.material) ? o.material[hit.face?.materialIndex ?? 0] : o.material;
+        slot = materialSlot.get(m) ?? -1;
+      }
+      return slot >= 0 && slot < SLOT_COUNT - 2 ? slot : -1;
     },
-    setHover: (seg: number) => { uniforms.uHover.value = seg; },
+    /**
+     * 写入完成度（不重建模型）。
+     * @param fills 各路径完成度 0–1，按路径下标（=槽位）
+     * @param headLit 龙首是否点亮（通过第一大关）
+     */
+    setProgress: (fills: number[], headLit: boolean) => {
+      const v = uniforms.uFill.value;
+      for (let i = 0; i < HEAD_SLOT; i++) v[i] = i < fills.length ? fills[i] : 1;
+      v[HEAD_SLOT] = headLit ? 1 : 0;
+      v[LIT_SLOT] = 1;
+      awake = fills.length > 0 && fills.every(f => f >= 1);
+    },
+    setHover: (slot: number) => { uniforms.uHover.value = slot; },
+    setCurrent: (slot: number) => { uniforms.uCurrent.value = slot; },
     /** 把脊柱参数投到世界坐标，页面用来摆放云层、光点等 2D 层。 */
     pointAt: (t: number) => curve.getPointAt(clamp01(t)),
     headPoint: () => socketWorld.clone().add(new THREE.Vector3(0, 40, 0)),
@@ -521,15 +631,15 @@ export function createAscendingDragon(edges: number[], fills: number[]) {
     update: (seconds: number, look: THREE.Vector3 | null = null, dt = 0) => {
       if (disposed) return;
       uniforms.uTime.value = seconds;
-      // 生命动作只属于已点亮的部位
-      tailPivot.rotation.z = lit(0.01) ? 0.12 * Math.sin(seconds * 1.7) : 0;
-      limbs.forEach((l, i) => l.animate(seconds, i * 0.8, lit(l.t) ? 1 : 0));
-      pearlGroup.rotation.z = lit(0.82) ? seconds * 0.4 : 0;
+      // 生命动作：部位整件完成（小关通关）才活起来
+      tailPivot.rotation.z = done('tail') ? 0.12 * Math.sin(seconds * 1.7) : 0;
+      limbs.forEach((l, i) => l.animate(seconds, i * 0.8, done(l.part) ? 1 : 0));
+      pearlGroup.rotation.z = done('pearl') ? seconds * 0.4 : 0;
+      const maneAlive = done('mane');
       manes.forEach(m => {
-        m.pivot.quaternion.setFromAxisAngle(m.axis, lit(m.t) ? 0.16 * Math.sin(seconds * 1.8 + m.phase) : 0);
+        m.pivot.quaternion.setFromAxisAngle(m.axis, maneAlive ? 0.16 * Math.sin(seconds * 1.8 + m.phase) : 0);
       });
       // 龙首：任何阶段都会转头；全部路径完成（点睛）后眼珠才跟随，须发与下颌才开始动
-      const awake = fillState.every(f => f >= 1);
       if (awake) lifeClock += dt;
       let target = restQuat;
       if (look) {

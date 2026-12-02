@@ -19,8 +19,8 @@ interface PathOverviewProps {
 }
 
 /**
- * 路径总览：整条龙就是全部学习路径（尾 → 首），做题点亮龙身，
- * 龙从龙门门洞中迎面飞出；飞升目标卡片在场景下方。
+ * 路径总览（化龙之路）：每条学习路径是龙身一个部位，做题逐件描金，
+ * 每过一个大关跃一次龙门、多长一爪；飞升目标卡片在场景下方。
  */
 const PathOverview: React.FC<PathOverviewProps> = ({
   pathsWithProblems,
@@ -52,8 +52,8 @@ const PathOverview: React.FC<PathOverviewProps> = ({
         </h2>
         <p className="path-overview-subtitle">
           {currentLang === 'zh'
-            ? '每做一题，金龙亮一片鳞；全部点亮，飞越龙门'
-            : 'Every solved problem gilds a scale — light them all and soar through the gate'}
+            ? '每做一题，金龙长一分；每过一关，跃一次龙门'
+            : 'Every problem grows the dragon; every level, it leaps the gate'}
         </p>
       </div>
 

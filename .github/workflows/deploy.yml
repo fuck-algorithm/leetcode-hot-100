@@ -31,7 +31,7 @@ jobs:
         run: npm ci --legacy-peer-deps
 
       - name: Test dragon rendering and path geometry
-        run: npm test -- --watchAll=false --runInBand --testPathPattern='dragonMotion|wholeDragonModel|chineseDragonModel|dragonSculpt|DragonBodyLayer|trail/geometry|ascension/dragonProgress'
+        run: npm test -- --watchAll=false --runInBand --testPathPattern='dragonMotion|wholeDragonModel|chineseDragonModel|dragonSculpt|DragonBodyLayer|trail/geometry|ascension/dragonGrowth'
 
       - name: Build
         run: npm run build

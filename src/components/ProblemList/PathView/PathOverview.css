@@ -907,8 +907,3 @@
   justify-content: center;
   margin: 28px auto 96px;
 }
-
-/* 窄屏卷轴抬高到浮窗上方后，给页尾多留空，飞升目标卡片能滚出来 */
-@media (max-width: 1100px) {
-  .path-overview-goal { margin-bottom: 180px; }
-}

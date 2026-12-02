@@ -3,7 +3,7 @@ import { scaleGeometry, taperedTube } from '../trail/chineseDragonModel';
 import { ellipsoidDistance, fieldNormal, sculptSurface, smoothUnion } from '../trail/dragonSculpt';
 
 /**
- * 五爪龙臂：肩胛 → 上臂 → 肘 → 覆鳞前臂 → 腕 → 掌 → 四前趾 + 一对握趾。
+ * 龙臂（三/四/五爪）：肩胛 → 上臂 → 肘 → 覆鳞前臂 → 腕 → 掌 → 四前趾 + 一对握趾。
  * 局部坐标：+X 自肩向外，+Y 为手背一侧，+Z 朝观者。
  * 每趾三节指骨 + 回钩爪甲；指骨可弯曲，因此能真正握住龙珠。
  *
@@ -225,7 +225,10 @@ export type LimbPose =
   /** 握珠：球心在局部坐标、半径为局部单位 */
   | { kind: 'grasp'; center: THREE.Vector3; radius: number };
 
-export function createFiveClawLimb(kit: LimbKit, mats: LimbMaterials, pose: LimbPose) {
+/** 爪数：五爪 = 四前趾 + 对握趾；四爪 = 三前趾 + 对握趾；三爪 = 三前趾。 */
+export type ClawCount = 3 | 4 | 5;
+
+export function createFiveClawLimb(kit: LimbKit, mats: LimbMaterials, pose: LimbPose, claws: ClawCount = 5) {
   const root = new THREE.Group();
   root.name = 'five-claw-limb';
   root.add(new THREE.Mesh(kit.arm, mats.skin));
@@ -234,13 +237,17 @@ export function createFiveClawLimb(kit: LimbKit, mats: LimbMaterials, pose: Limb
   root.add(plating);
 
   const palm = new THREE.Vector3(...PALM_TIP);
-  const specs = [
+  const frontAll = [
     { lengths: [11.5, 10.2, 8.6], th: 4.0 },
     { lengths: [13, 11.5, 9.5], th: 4.2 },
     { lengths: [12.4, 11, 9], th: 4.1 },
     { lengths: [10.6, 9.4, 7.8], th: 3.8 },
-    { lengths: [9, 7.8], th: 4.0 },   // 对握趾
   ];
+  const thumbSpec = { lengths: [9, 7.8], th: 4.0 };   // 对握趾
+  // 趾少时每趾更粗壮，整只爪的分量不缩水
+  const front = claws === 5 ? frontAll : frontAll.slice(0, 3).map(s => ({ lengths: s.lengths.map(l => l * 1.06), th: s.th * 1.12 }));
+  const hasThumb = claws >= 4;
+  const specs = hasThumb ? [...front, thumbSpec] : front;
   const digits: Digit[] = specs.map(s => buildDigitSkeleton(s.lengths, s.th));
   digits.forEach(d => root.add(d.root));
   const setCurl = (d: Digit, c: number[]) => d.joints.forEach((j, i) => { j.rotation.z = -(c[i] ?? c[c.length - 1]); });
@@ -249,25 +256,28 @@ export function createFiveClawLimb(kit: LimbKit, mats: LimbMaterials, pose: Limb
     // 四趾在画面平面扇形张开，略向下钩；对握趾从腕内侧向后伸
     const splay = pose.splay ?? 1;
     // 参照九龙壁：四趾呈星形放射张开，而不是一排向下垂
-    const fan = [1.25, 0.45, -0.35, -1.1];
-    for (let i = 0; i < 4; i++) {
+    const fan = front.length === 4 ? [1.25, 0.45, -0.35, -1.1] : [1.05, 0.05, -0.95];
+    const mid = (front.length - 1) / 2;
+    fan.forEach((a, i) => {
       const d = digits[i];
-      d.root.position.copy(palm).add(new THREE.Vector3(-1, fan[i] * 7, (i - 1.5) * 2.2));
-      d.root.rotation.set((i - 1.5) * 0.18, 0, fan[i] * splay - 0.12);
+      d.root.position.copy(palm).add(new THREE.Vector3(-1, a * 7, (i - mid) * 2.2));
+      d.root.rotation.set((i - mid) * 0.18, 0, a * splay - 0.12);
       d.rest = [0.14, 0.3, 0.45];
       setCurl(d, d.rest);
+    });
+    if (hasThumb) {
+      const thumb = digits[front.length];
+      thumb.root.position.set(66, -14, 3);
+      thumb.root.rotation.set(0.25, 0, -1.75);
+      thumb.rest = [0.3, 0.5];
+      setCurl(thumb, thumb.rest);
     }
-    const thumb = digits[4];
-    thumb.root.position.set(66, -14, 3);
-    thumb.root.rotation.set(0.25, 0, -1.75);
-    thumb.rest = [0.3, 0.5];
-    setCurl(thumb, thumb.rest);
   } else {
     // 握珠：五趾绕球周分布，先外张再向球心弯，求解每趾弯度使爪尖贴住球面
     const { center, radius } = pose;
     const axis = center.clone().sub(palm).normalize();
     const base = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(1, 0, 0), axis);
-    const phis = [0.35, 1.6, 2.85, 4.1, 5.35];
+    const phis = specs.map((_, i) => 0.35 + i * (Math.PI * 2 / specs.length));
     root.updateMatrixWorld(true);
     digits.forEach((d, i) => {
       const phi = phis[i];

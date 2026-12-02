@@ -110,37 +110,37 @@
   100% { opacity: 0; }
 }
 
-/* 跃龙门：金光一闪，中间錾出新形态之名 */
-.dragon-leap-flash {
+/* 化形那一刻：门前錾出新形态之名，淡入淡出，不遮画面 */
+.dragon-evolve-title {
   position: absolute;
-  inset: 0;
+  left: 0;
+  right: 0;
+  top: 46%;
   display: flex;
-  align-items: center;
   justify-content: center;
-  background: radial-gradient(circle at 50% 38%, rgba(255, 251, 236, 0.98), rgba(255, 214, 120, 0.85) 45%, rgba(255, 190, 80, 0.4) 75%, rgba(255, 190, 80, 0));
-  animation: dragon-flash-in 0.5s ease-out forwards;
-  transition: opacity 0.85s ease-in;
   pointer-events: none;
   z-index: 4;
+  animation: dragon-evolve-title 2.6s ease-out forwards;
 }
 
-.dragon-leap-flash span {
+.dragon-evolve-title span {
+  padding: 6px 26px 8px;
   font-family: 'Songti SC', 'Noto Serif SC', serif;
-  font-size: clamp(26px, 6vw, 44px);
+  font-size: clamp(24px, 5.4vw, 40px);
   font-weight: 800;
-  letter-spacing: 0.2em;
-  color: #8a4f0c;
-  text-shadow: 0 1px 0 #fff4cf, 0 0 24px rgba(255, 200, 90, 0.9);
+  letter-spacing: 0.22em;
+  background: linear-gradient(180deg, #fff4cf, #f0b947 55%, #b8761a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 2px 0 rgba(90, 50, 8, 0.55)) drop-shadow(0 0 18px rgba(255, 200, 90, 0.75));
 }
 
-.dragon-leap-flash.is-out {
-  animation: none;
-  opacity: 0;
-}
-
-@keyframes dragon-flash-in {
-  from { opacity: 0; }
-  to { opacity: 1; }
+@keyframes dragon-evolve-title {
+  0% { opacity: 0; transform: translateY(14px) scale(0.96); }
+  18% { opacity: 1; transform: none; }
+  72% { opacity: 1; }
+  100% { opacity: 0; transform: translateY(-10px); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -156,5 +156,5 @@
 }
 
 .dragon-engrave.is-hint { animation: none; }
-  .dragon-leap-flash { animation: none; transition: none; }
+  .dragon-evolve-title { animation-duration: 1.2s; }
 }

@@ -30,7 +30,19 @@ export interface InkUniforms {
   uPaper: { value: THREE.Color };
   uInk: { value: THREE.Color };
   uGlow: { value: THREE.Color };
+  /** 沿飞行路径的脊柱变形：1 开启 */
+  uDeform: { value: number };
+  /** DEFORM_SAMPLES × 3 的浮点纹理：第 0 行平移，第 1 行旋转四元数，第 2 行静止脊柱点（均为龙根局部坐标） */
+  uDeformTex: { value: THREE.DataTexture };
+  uRoot: { value: THREE.Matrix4 };
+  uRootInv: { value: THREE.Matrix4 };
+  uViewInv: { value: THREE.Matrix4 };
+  /** 各槽位部件的生长系数：1 为长成，0 缩回脊柱（化形时新部件从身上长出） */
+  uGrow: { value: Float32Array };
 }
+
+/** 脊柱变形表沿 t 的采样数 */
+export const DEFORM_SAMPLES = 256;
 
 export function createInkUniforms(): InkUniforms {
   const fill = new Float32Array(SLOT_COUNT);
@@ -47,6 +59,16 @@ export function createInkUniforms(): InkUniforms {
     uPaper: { value: new THREE.Color(0xf1e8d6) },
     uInk: { value: new THREE.Color(0x2a221c) },
     uGlow: { value: new THREE.Color(0xffc24a) },
+    uDeform: { value: 0 },
+    uDeformTex: { value: (() => {
+      const t = new THREE.DataTexture(new Float32Array(DEFORM_SAMPLES * 3 * 4), DEFORM_SAMPLES, 3, THREE.RGBAFormat, THREE.FloatType);
+      t.needsUpdate = true;
+      return t;
+    })() },
+    uRoot: { value: new THREE.Matrix4() },
+    uRootInv: { value: new THREE.Matrix4() },
+    uViewInv: { value: new THREE.Matrix4() },
+    uGrow: { value: new Float32Array(SLOT_COUNT).fill(1) },
   };
 }
 
@@ -76,7 +98,26 @@ export function applyInkGold(material: THREE.Material, uniforms: InkUniforms, op
 varying vec3 vPart;
 uniform float uTime;
 uniform float uSwim;
+uniform float uDeform;
+uniform sampler2D uDeformTex;
+uniform mat4 uRoot;
+uniform mat4 uRootInv;
+uniform mat4 uViewInv;
+uniform float uGrow[${SLOT_COUNT}];
 ${moveAttr ? 'attribute float aSpineT;' : 'uniform float uMoveT;'}
+vec3 qrot(vec4 q, vec3 v) { return v + 2.0 * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+// 按 t 线性插值两个相邻采样（texelFetch，不依赖浮点纹理过滤）
+void deformAt(float t, out vec3 tr, out vec4 q, out vec3 rest) {
+  float x = clamp(t, 0.0, 1.0) * ${DEFORM_SAMPLES - 1}.0;
+  int i0 = int(floor(x));
+  int i1 = min(i0 + 1, ${DEFORM_SAMPLES - 1});
+  float f = x - float(i0);
+  tr = mix(texelFetch(uDeformTex, ivec2(i0, 0), 0).xyz, texelFetch(uDeformTex, ivec2(i1, 0), 0).xyz, f);
+  vec4 qa = texelFetch(uDeformTex, ivec2(i0, 1), 0), qb = texelFetch(uDeformTex, ivec2(i1, 1), 0);
+  if (dot(qa, qb) < 0.0) qb = -qb;
+  q = normalize(mix(qa, qb, f));
+  rest = mix(texelFetch(uDeformTex, ivec2(i0, 2), 0).xyz, texelFetch(uDeformTex, ivec2(i1, 2), 0).xyz, f);
+}
 ${partAttr ? 'attribute vec3 aPart;' : 'uniform vec3 uPart;'}
 vec3 swimOffset(float t, float s) {
   float amp = uSwim * (16.0 - 7.0 * t);
@@ -88,10 +129,24 @@ vPart = ${partAttr ? 'aPart' : 'uPart'};`)
       .replace('#include <project_vertex>', `#include <project_vertex>
 {
   float mt = ${moveAttr ? 'aSpineT' : 'uMoveT'};
-  if (mt >= 0.0) {
-    mvPosition.xyz += (viewMatrix * vec4(swimOffset(mt, uTime), 0.0)).xyz;
-    gl_Position = projectionMatrix * mvPosition;
+  // 生长：新部件从所接的脊柱点长出；沿飞行路径变形：每个点按其脊柱位置 t 取该处的刚体变换（龙根局部坐标）
+  float grow = uGrow[int(vPart.x + 0.5)];
+  if ((uDeform > 0.5 || grow < 0.999) && mt >= 0.0) {
+    vec3 tr; vec4 q; vec3 rest;
+    deformAt(mt, tr, q, rest);
+    vec3 local = (uRootInv * (uViewInv * mvPosition)).xyz;
+    local = rest + (local - rest) * grow;
+    if (uDeform > 0.5) {
+      local = qrot(q, local) + tr;
+      #ifndef FLAT_SHADED
+      vec3 nl = normalize(mat3(uRootInv) * (mat3(uViewInv) * vNormal));
+      vNormal = normalize(mat3(viewMatrix) * (mat3(uRoot) * qrot(q, nl)));
+      #endif
+    }
+    mvPosition = viewMatrix * (uRoot * vec4(local, 1.0));
   }
+  if (mt >= 0.0) mvPosition.xyz += (viewMatrix * vec4(swimOffset(mt, uTime), 0.0)).xyz;
+  gl_Position = projectionMatrix * mvPosition;
 }`);
     shader.fragmentShader = shader.fragmentShader
       .replace('#include <common>', `#include <common>

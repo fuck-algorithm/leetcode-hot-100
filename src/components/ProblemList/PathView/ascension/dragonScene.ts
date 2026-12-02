@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
-import { createAscendingDragon } from './ascendingDragonModel';
+import { AscendingDragon, createAscendingDragon, spineFrame } from './ascendingDragonModel';
+import { buildFlightPath, monotoneTimeline, spineSamples } from './dragonFlight';
 import { createDragonGate } from './dragonGate3D';
 import { fillOf, FORMS, GrowthPath, levelsPassed, nextPathIndex, PartId, partVisible, PATH_PARTS } from './dragonGrowth';
 
@@ -46,8 +47,6 @@ export interface DragonSceneOptions {
   paths: GrowthPath[];
   /** 形态 1–5：蛟 → 三爪 → 四爪 → 五爪 → 五爪金龙 */
   stage: number;
-  /** 跃龙门后新形态从门上落回原位 */
-  intro?: boolean;
   /** 审查用特写：grasp | hind | head | gate */
   focus?: string | null;
 }
@@ -60,7 +59,53 @@ export const PLAQUE_SLOT = -2;
 /** 匾额上的飞升目标：图片地址（SVG data URL 或上传图）或文字标识 */
 export interface GoalPlaque { name: string; imageSrc?: string | null; text?: string }
 
-const ease = (x: number) => (x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2);
+const easeOutBack = (x: number) => 1 + 2.2 * Math.pow(x - 1, 3) + 1.2 * Math.pow(x - 1, 2);
+
+/** 入水/出水的浪花：白沫团 + 一圈与海浪同色的水环 */
+function splashTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  const foam = g.createRadialGradient(128, 150, 0, 128, 150, 110);
+  foam.addColorStop(0, 'rgba(255,255,255,0.95)');
+  foam.addColorStop(0.6, 'rgba(240,248,245,0.6)');
+  foam.addColorStop(1, 'rgba(230,242,238,0)');
+  g.fillStyle = foam;
+  g.fillRect(0, 0, 256, 256);
+  g.strokeStyle = 'rgba(130,170,160,0.7)';
+  g.lineWidth = 5;
+  g.beginPath(); g.ellipse(128, 160, 100, 34, 0, 0, Math.PI * 2); g.stroke();
+  for (let i = 0; i < 14; i++) {
+    const a = Math.PI * (0.1 + 0.8 * i / 13), r = 70 + (i % 3) * 18;
+    g.fillStyle = 'rgba(255,255,255,0.9)';
+    g.beginPath(); g.arc(128 + Math.cos(a) * r * (i % 2 ? 1 : -1), 150 - Math.sin(a) * r * 0.9, 4 + (i % 4), 0, Math.PI * 2); g.fill();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** 化形时的光团贴图：中心白金、外圈渐隐；ring 为一圈光环 */
+function glowTexture(ring: boolean) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(128, 128, 0, 128, 128, 128);
+  if (ring) {
+    grad.addColorStop(0.55, 'rgba(255,214,120,0)');
+    grad.addColorStop(0.78, 'rgba(255,226,150,0.9)');
+    grad.addColorStop(1, 'rgba(255,200,90,0)');
+  } else {
+    grad.addColorStop(0, 'rgba(255,252,236,1)');
+    grad.addColorStop(0.3, 'rgba(255,222,140,0.75)');
+    grad.addColorStop(1, 'rgba(255,190,80,0)');
+  }
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 256, 256);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
 
 /**
  * 「化龙之路」三维场景：金龙 + 龙门 + 云。
@@ -96,17 +141,21 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
   camera.lookAt(0, WORLD_CENTER_Y, 0);
 
   // ---- 龙：按当前形态构建，各部位对应路径槽位 ----
-  const stage = Math.min(5, Math.max(1, opts.stage));
-  const form = FORMS[stage - 1];
+  let stage = Math.min(5, Math.max(1, opts.stage));
   const slots: Partial<Record<PartId, number>> = {};
   opts.paths.forEach((p, i) => { const s = PATH_PARTS[p.id]; if (s) slots[s.part] = i; });
-  const dragon = createAscendingDragon(slots, { claws: form.claws, headBoost: form.headBoost, girth: form.girth });
-  scene.add(dragon.root);
-  const tail = dragon.pointAt(0);
-  const restPos = tail.clone().multiplyScalar(1 - form.scale);
-  dragon.root.scale.setScalar(form.scale);
-  dragon.root.position.copy(restPos);
-  dragon.root.updateMatrixWorld();
+  /** 按形态建一条龙并摆到静止位置（以尾根为锚缩放） */
+  const makeDragon = (st: number) => {
+    const form = FORMS[st - 1];
+    const d = createAscendingDragon(slots, { claws: form.claws, headBoost: form.headBoost, girth: form.girth });
+    const tailPt = d.pointAt(0);
+    d.root.scale.setScalar(form.scale);
+    d.root.position.copy(tailPt).multiplyScalar(1 - form.scale);
+    d.root.updateMatrixWorld();
+    scene.add(d.root);
+    return d;
+  };
+  let dragon: AscendingDragon = makeDragon(stage);
   const worldAt = (t: number) => dragon.root.localToWorld(dragon.pointAt(t));
   const head = dragon.root.localToWorld(dragon.headPoint());
 
@@ -151,10 +200,10 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
   let shownFills = paths.map(fillOf);
   let hoverSlot = -1;
   const INK = new THREE.Color('#e4ddd0'), GOLD = new THREE.Color('#fff0c8'), PLAIN = new THREE.Color('#ffffff');
-  const applyVisibility = () => {
-    (Object.keys(dragon.parts) as PartId[]).forEach(part => {
-      const v = partVisible(part, stage, paths);
-      dragon.parts[part].forEach(o => { o.visible = v; });
+  const applyVisibility = (d = dragon, st = stage) => {
+    (Object.keys(d.parts) as PartId[]).forEach(part => {
+      const v = partVisible(part, st, paths);
+      d.parts[part].forEach(o => { o.visible = v; });
     });
   };
   const applyClouds = () => {
@@ -169,11 +218,11 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
     });
     islands.forEach(p => { p.userData.pickable = shown; });
   };
-  const applyFills = (fills: number[]) => {
+  const applyFills = (fills: number[], d = dragon) => {
     shownFills = fills;
     const view = paths.map((p, i) => ({ ...p, completed: fills[i] * p.total }));
-    dragon.setProgress(fills, levelsPassed(view) >= 1);
-    dragon.setCurrent(nextPathIndex(view));
+    d.setProgress(fills, levelsPassed(view) >= 1);
+    d.setCurrent(nextPathIndex(view));
     gate.setPlaqueGlow(fills.length > 0 && fills.every(f => f >= 1));
     applyClouds();
   };
@@ -186,7 +235,7 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
     ? gate.root.position.clone().add(new THREE.Vector3(0, 200 * GATE_SCALE, 0))
     : opts.focus ? dragon.root.localToWorld(dragon.focus[opts.focus].clone()) : undefined;
   if (focusPoint) {
-    camera.position.set(focusPoint.x, focusPoint.y, focusPoint.z + dist * 0.32 * form.scale);
+    camera.position.set(focusPoint.x, focusPoint.y, focusPoint.z + dist * 0.32 * FORMS[stage - 1].scale);
     camera.lookAt(focusPoint);
   }
 
@@ -223,16 +272,29 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
   type Anim = { start: number; dur: number; step: (k: number) => void; done: () => void };
   const anims: Anim[] = [];
   let clock = 0;
+  let skipping = false;
   const run = (dur: number, step: (k: number) => void) => new Promise<void>(resolve => {
-    if (motion.matches) { step(1); resolve(); return; }
+    if (motion.matches || skipping) { step(1); resolve(); return; }
     anims.push({ start: clock, dur, step, done: resolve });
   });
   let flash = 0;
   const gemBase = gate.gems.map(g => g.scale.clone());
-  if (opts.intro && !motion.matches) {
-    dragon.root.position.copy(restPos).add(new THREE.Vector3(0, 380, 260));
-    run(1.1, k => { dragon.root.position.copy(restPos).add(new THREE.Vector3(0, 380 * (1 - ease(k)), 260 * (1 - ease(k)))); });
-  }
+  let flying = false;
+  // 化形光：一团白金光 + 一圈外扩光环（叠加混合，不挡龙）
+  const glowTex = glowTexture(false), ringTex = glowTexture(true);
+  const burst = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, opacity: 0 }));
+  const ring = new THREE.Sprite(new THREE.SpriteMaterial({ map: ringTex, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, depthTest: false, opacity: 0 }));
+  burst.renderOrder = ring.renderOrder = 10;
+  scene.add(burst, ring);
+  const splashTex = splashTexture();
+  const splashes = [0, 1].map(() => {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: splashTex, transparent: true, depthWrite: false, opacity: 0 }));
+    sp.renderOrder = 9;
+    scene.add(sp);
+    return sp;
+  });
+  /** 海面高度（世界 y）：龙尾根就浮在海面上 */
+  const seaY = () => dragon.pointAt(0).y - 30;
 
   // 只在可见时渲染
   let visible = true;
@@ -250,14 +312,15 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
     last = now;
     for (let i = anims.length - 1; i >= 0; i--) {
       const a = anims[i];
-      const k = Math.min(1, (clock - a.start) / a.dur);
+      const k = skipping ? 1 : Math.min(1, (clock - a.start) / a.dur);
       a.step(k);
       if (k >= 1) { anims.splice(i, 1); a.done(); }
     }
     flash = Math.max(0, flash - dt * 0.7);
     dragon.uniforms.uFlash.value = flash;
     dragon.uniforms.uSwim.value = motion.matches ? 0 : 1;
-    dragon.update(motion.matches ? 0 : clock, lookTarget(), motion.matches ? 0 : dt);
+    dragon.syncMatrices(camera);
+    dragon.update(motion.matches ? 0 : clock, flying ? null : lookTarget(), motion.matches ? 0 : dt);
     mount.dataset.headQuat = dragon.head.root.quaternion.toArray().map(v => v.toFixed(3)).join(',');
     render();
   };
@@ -298,13 +361,133 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
         }
       });
     },
-    /** 跃龙门：沉海蓄力 → 一跃穿门冲向观者。返回的 Promise 在冲到门前（该换形态、起闪光）时完成 */
-    playLeap: () => run(1.7, k => {
-      const dip = k < 0.35 ? Math.sin(k / 0.35 * Math.PI / 2) : 1 - ease((k - 0.35) / 0.65);
-      const rise = k < 0.35 ? 0 : ease((k - 0.35) / 0.65);
-      dragon.root.position.copy(restPos).add(new THREE.Vector3(0, -160 * dip + 1300 * rise, 1700 * rise));
-      dragon.root.scale.setScalar(form.scale * (1 + 0.5 * rise));
+    /** 跳过：正在播的动画直接到终点；之后的动画立即完成。返回动画全部结束 */
+    fastForward: () => new Promise<void>(resolve => {
+      skipping = true;
+      const check = () => (anims.length ? requestAnimationFrame(check) : setTimeout(() => { skipping = false; resolve(); }, 0));
+      check();
     }),
+    /** 当前形态 */
+    stage: () => stage,
+    /** 直接换成某形态（无动画：取消勾选退回、跳过动画） */
+    setForm: (next: number) => {
+      if (next === stage) return;
+      const d = makeDragon(next);
+      scene.remove(dragon.root);
+      dragon.dispose();
+      dragon = d;
+      stage = next;
+      applyVisibility();
+      applyFills(shownFills);
+      dragon.setHover(hoverSlot);
+    },
+    /**
+     * 跃龙门化形：蓄力低头 → 一跃穿过门洞冲向观者 → 在门前金光中化为新形态（新部件从身上长出）
+     * → 盘旋而上、潜入海中 → 从海里游出，顺着新的身形盘回原位。onEvolve 在化形那一刻调用。
+     */
+    playEvolve: async (next: number, onEvolve?: () => void) => {
+      const old = dragon, oldStage = stage;
+      // 先建好新形态（藏着），化形时与旧龙在同一位置交接
+      const fresh = makeDragon(next);
+      fresh.root.visible = false;
+      applyVisibility(fresh, next);
+      applyFills(shownFills, fresh);
+      if (motion.matches || skipping) {
+        scene.remove(old.root); old.dispose();
+        fresh.root.visible = true; dragon = fresh; stage = next;
+        onEvolve?.();
+        return;
+      }
+      const toWorldOf = (d: AscendingDragon) => (p: THREE.Vector3) => d.root.localToWorld(p);
+      const from = spineSamples(t => spineFrame(old.curve, t), toWorldOf(old));
+      const to = spineSamples(t => spineFrame(fresh.curve, t), toWorldOf(fresh));
+      const head = from[from.length - 1].p, tailPt = to[0].p;
+      // 门洞中心（匾额下方），世界坐标
+      const g = gate.root.position.clone().add(new THREE.Vector3(0, 88 * GATE_SCALE, 0));
+      const flight = [
+        head.clone().add(new THREE.Vector3(60, -190, 40)),        // 低头蓄力
+        g.clone().add(new THREE.Vector3(-20, -60, -420)),         // 冲向门洞
+        g.clone().add(new THREE.Vector3(10, 10, 280)),            // 穿门而出
+        new THREE.Vector3(20, 520, g.z + 1050),                   // 门前、画面正中、离观者很近：化形
+        new THREE.Vector3(-380, 260, g.z + 700),                  // 化形后向左下回旋
+        new THREE.Vector3(120, -330, g.z + 380),                  // 掠过画面下方
+        tailPt.clone().add(new THREE.Vector3(420, -520, 260)),    // 扎入海中（尾根右下方）
+        tailPt.clone().add(new THREE.Vector3(-180, -560, -60)),   // 海下一个回转，从尾根处冒出
+      ];
+      const path = buildFlightPath(from, flight, to);
+      const [sDip, , sThrough, sEvolve, , sLow, sDive] = path.controlS;
+      const sStart = path.headS;
+      const timeline = monotoneTimeline([
+        [0, sStart], [0.85, sDip], [1.55, sThrough], [2.05, sEvolve],
+        [3.05, sEvolve + 220], [3.85, sLow], [4.4, sDive], [6.0, path.length],
+      ]);
+      // 化形新长出的部件：新形态才显示的部位，以及换了爪型的四肢
+      const grown = (Object.keys(fresh.parts) as PartId[]).filter(part => {
+        const limb = ['hindLimbs', 'graspLimb', 'farLimb', 'elbow'].includes(part);
+        const changed = FORMS[next - 1].claws !== FORMS[oldStage - 1].claws;
+        return partVisible(part, next, paths) && (!partVisible(part, oldStage, paths) || (limb && changed));
+      }).map(part => slots[part]).filter((x): x is number => x !== undefined);
+      grown.forEach(slot => fresh.setGrow(slot, 0));
+      // 入水点与出水点：飞行段里龙首第一次跌破海面、最后一次升出海面的位置
+      const sea = seaY();
+      let sIn = -1, sOut2 = -1;
+      for (let x = sLow; x < path.length; x += 8) {
+        const y = path.frameAt(x).p.y;
+        if (sIn < 0 && y < sea) sIn = x;
+        if (sIn >= 0 && y < sea) sOut2 = x;
+      }
+      const splashAt = [sIn, sOut2 + 8].map(x => (x > 0 ? path.frameAt(x).p.clone().setY(sea) : null));
+      const splashStart = [-1, -1];
+      flying = true;
+      old.followPath(path.frameAt, sStart);
+      let swapped = false;
+      const T = 6.0, tEvolve = 2.05;
+      await run(T, k => {
+        const t = k * T;
+        const s0 = timeline(t);
+        if (!swapped && t >= tEvolve) {
+          swapped = true;
+          old.root.visible = false;
+          fresh.root.visible = true;
+          dragon = fresh; stage = next;
+          const at = path.frameAt(s0 - fresh.worldLength() * 0.15).p;
+          burst.position.copy(at); ring.position.copy(at);
+          onEvolve?.();
+        }
+        (swapped ? fresh : old).followPath(path.frameAt, s0);
+        // 龙首过入水点/出水点时溅起浪花
+        [sIn, sOut2 + 8].forEach((x, i) => {
+          const at = splashAt[i];
+          if (!at) return;
+          if (splashStart[i] < 0 && s0 >= x) { splashStart[i] = t; splashes[i].position.copy(at); }
+          if (splashStart[i] >= 0) {
+            const e = Math.min(1, (t - splashStart[i]) / 0.9);
+            splashes[i].scale.set(260 + 520 * e, (260 + 520 * e) * 0.8, 1);
+            (splashes[i].material as THREE.SpriteMaterial).opacity = e < 0.15 ? e / 0.15 : Math.max(0, 1 - (e - 0.15) / 0.85);
+          }
+        });
+        if (swapped) {
+          const e = Math.min(1, (t - tEvolve) / 1.3);
+          burst.position.copy(path.frameAt(s0 - fresh.worldLength() * 0.15).p);
+          burst.scale.setScalar(260 + 760 * Math.sin(Math.min(1, e * 1.4) * Math.PI / 2));
+          (burst.material as THREE.SpriteMaterial).opacity = 0.8 * (e < 0.12 ? e / 0.12 : Math.max(0, 1 - (e - 0.12) / 0.88));
+          ring.scale.setScalar(300 + 1700 * e);
+          (ring.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - e) * 0.7;
+          const gk = easeOutBack(Math.min(1, Math.max(0, (t - tEvolve - 0.15) / 1.0)));
+          grown.forEach(slot => fresh.setGrow(slot, gk));
+        }
+      });
+      grown.forEach(slot => fresh.setGrow(slot, 1));
+      (burst.material as THREE.SpriteMaterial).opacity = 0;
+      (ring.material as THREE.SpriteMaterial).opacity = 0;
+      splashes.forEach(sp => { (sp.material as THREE.SpriteMaterial).opacity = 0; });
+      fresh.clearPath();
+      scene.remove(old.root);
+      old.dispose();
+      dragon = fresh; stage = next;
+      flying = false;
+      dragon.setHover(hoverSlot);
+    },
     /** 屏幕坐标下指到的部位；没指到返回 null */
     pick: (clientX: number, clientY: number): PickResult | null => {
       raycaster.setFromCamera(toNdc(clientX, clientY), camera);
@@ -356,6 +539,10 @@ export function createDragonScene(mount: HTMLElement, opts: DragonSceneOptions) 
       window.removeEventListener('blur', onLeave);
       gate.dispose();
       dragon.dispose();
+      glowTex.dispose(); ringTex.dispose(); splashTex.dispose();
+      splashes.forEach(sp => (sp.material as THREE.SpriteMaterial).dispose());
+      (burst.material as THREE.SpriteMaterial).dispose();
+      (ring.material as THREE.SpriteMaterial).dispose();
       cloudTex.dispose(); cloudMat.dispose(); cloudGeo.dispose();
       islandMats.forEach(m => m.dispose());
       envTex.dispose();

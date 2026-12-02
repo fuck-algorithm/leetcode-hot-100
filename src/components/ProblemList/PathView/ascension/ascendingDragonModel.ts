@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createChineseDragonModel, taperedTube } from '../trail/chineseDragonModel';
 import { dragonPalette } from '../trail/dragonPalette';
-import { applyInkGold, createInkUniforms, HEAD_SLOT, InkOptions, LIT_SLOT, PartRef, partRef, SLOT_COUNT } from './inkGoldShader';
+import { applyInkGold, createInkUniforms, DEFORM_SAMPLES, HEAD_SLOT, InkOptions, LIT_SLOT, PartRef, partRef, SLOT_COUNT } from './inkGoldShader';
 import { PartId } from './dragonGrowth';
 import { ClawCount, createFiveClawLimb, createLimbKit } from './fiveClawLimb';
 
@@ -136,6 +136,18 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
   };
   const curve = new THREE.CatmullRomCurve3(ASCENDING_SPINE.map(p => new THREE.Vector3(...p)), false, 'centripetal');
   const length = curve.getLength();
+  // 静止标架表（局部坐标）：飞行变形与新部件生长都以它为基准
+  const restP: THREE.Vector3[] = [], restQ: THREE.Quaternion[] = [];
+  {
+    const d = uniforms.uDeformTex.value.image.data as unknown as Float32Array;
+    for (let i = 0; i < DEFORM_SAMPLES; i++) {
+      const f = spineFrame(curve, i / (DEFORM_SAMPLES - 1));
+      restP.push(f.p);
+      restQ.push(new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(f.T, f.D, f.L)));
+      d.set([f.p.x, f.p.y, f.p.z, 1], (2 * DEFORM_SAMPLES + i) * 4);
+    }
+    uniforms.uDeformTex.value.needsUpdate = true;
+  }
   const materials: THREE.Material[] = [];
   const geometries: THREE.BufferGeometry[] = [];
   const mat = (params: THREE.MeshPhysicalMaterialParameters, opts: InkOptions) => {
@@ -581,6 +593,11 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
   const restForward = new THREE.Vector3(0, 0, 1).applyQuaternion(restQuat);
   const gazeLocal = new THREE.Vector3();
 
+  // 虹膜纤维是线段（不走变形着色器）：飞行时藏起，落位后再显示
+  const headLines: THREE.Object3D[] = [];
+  head.root.traverse(o => { if (o instanceof THREE.LineSegments) headLines.push(o); });
+  // 飞行与生长在着色器里移动顶点，几何包围盒不再可靠：不做视锥剔除
+  root.traverse(o => { o.frustumCulled = false; });
   let disposed = false;
   let lifeClock = 0;
   let awake = false;
@@ -618,6 +635,39 @@ export function createAscendingDragon(slots: Partial<Record<PartId, number>>, fo
       awake = fills.length > 0 && fills.every(f => f >= 1);
     },
     setHover: (slot: number) => { uniforms.uHover.value = slot; },
+    /** 世界坐标下的身长 */
+    worldLength: () => length * root.scale.x,
+    /**
+     * 让整条龙沿一条世界坐标路径游动：龙首在路径弧长 s0 处，身体沿路径向后排开。
+     * frameAt(s) 给出路径在弧长 s 处的位置与标架（T 切向，D 背向，L = T×D）。
+     */
+    followPath: (frameAt: (s: number) => SpineFrame, s0: number) => {
+      const d = uniforms.uDeformTex.value.image.data as unknown as Float32Array;
+      const k = root.scale.x, Lw = length * k;
+      const m = new THREE.Matrix4(), q = new THREE.Quaternion(), p = new THREE.Vector3();
+      for (let i = 0; i < DEFORM_SAMPLES; i++) {
+        const t = i / (DEFORM_SAMPLES - 1);
+        const f = frameAt(s0 - (1 - t) * Lw);
+        q.setFromRotationMatrix(m.makeBasis(f.T, f.D, f.L)).multiply(restQ[i].clone().invert());
+        p.copy(f.p).sub(root.position).divideScalar(k).sub(restP[i].clone().applyQuaternion(q));
+        d.set([p.x, p.y, p.z, 1], i * 4);
+        d.set([q.x, q.y, q.z, q.w], (DEFORM_SAMPLES + i) * 4);
+      }
+      uniforms.uDeformTex.value.needsUpdate = true;
+      uniforms.uDeform.value = 1;
+      headLines.forEach(o => { o.visible = false; });
+    },
+    /** 回到静止姿态 */
+    clearPath: () => { uniforms.uDeform.value = 0; headLines.forEach(o => { o.visible = true; }); },
+    /** 某槽位部件的生长系数（0 缩在脊柱里 → 1 长成） */
+    setGrow: (slot: number, g: number) => { uniforms.uGrow.value[slot] = g; },
+    /** 每帧同步矩阵（着色器在龙根局部坐标里做变形与生长） */
+    syncMatrices: (camera: THREE.Camera) => {
+      root.updateMatrixWorld();
+      uniforms.uRoot.value.copy(root.matrixWorld);
+      uniforms.uRootInv.value.copy(root.matrixWorld).invert();
+      uniforms.uViewInv.value.copy(camera.matrixWorld);
+    },
     setCurrent: (slot: number) => { uniforms.uCurrent.value = slot; },
     /** 把脊柱参数投到世界坐标，页面用来摆放云层、光点等 2D 层。 */
     pointAt: (t: number) => curve.getPointAt(clamp01(t)),

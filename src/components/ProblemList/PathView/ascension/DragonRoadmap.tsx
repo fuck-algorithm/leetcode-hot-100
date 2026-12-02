@@ -89,10 +89,8 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
       : growth;
   }
   const [stage, setStage] = useState(() => stageOf(shownRef.current ?? growth));
-  const introRef = useRef(false);
   const [sceneVersion, setSceneVersion] = useState(0);
   const busyRef = useRef(false);
-  const landedRef = useRef(false);
   const skipRef = useRef<() => void>(() => {});
 
   useEffect(() => {
@@ -103,28 +101,28 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
     return () => ro.disconnect();
   }, []);
 
-  // 建场景：尺寸或形态变化时重建（形态决定几何：爪数、体型）
+  // 建场景：只在尺寸变化时重建；形态变化在场景内换龙（跃龙门化形）
+  const formRef = useRef(stage);
   useEffect(() => {
     const mount = mountRef.current;
     if (!mount || width < 200 || !shownRef.current?.length) return;
     let scene: DragonScene;
     try {
-      scene = createDragonScene(mount, { width, height, paths: shownRef.current, stage, intro: introRef.current, focus: reviewFocus });
+      scene = createDragonScene(mount, { width, height, paths: shownRef.current, stage: formRef.current, focus: reviewFocus });
     } catch {
       setFailed(true);
       return;
     }
-    introRef.current = false;
     sceneRef.current = scene;
     setHead(scene.anchors.head);
     mount.dataset.ready = 'true';
-    mount.dataset.stage = String(stage);
+    mount.dataset.stage = String(formRef.current);
     setSceneVersion(v => v + 1);
     return () => { scene.dispose(); sceneRef.current = null; delete mount.dataset.ready; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [width, height, stage]);
+  }, [width, height]);
 
-  // 补播：描金 → 嵌珠 → 逐级跃龙门（每级重建一次场景，本 effect 随之再跑）
+  // 补播：描金 → 嵌珠 → 逐级跃龙门化形（都在同一个场景里）
   useEffect(() => {
     const scene = sceneRef.current;
     const mount = mountRef.current;
@@ -132,6 +130,7 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
     let cancelled = false;
     const from = shownRef.current;
     const target = stageOf(growth);
+    const setShownStage = (st: number) => { formRef.current = st; setStage(st); mount.dataset.stage = String(st); };
     const finish = () => {
       shownRef.current = growth;
       saveSeen(storageKey, growth);
@@ -140,25 +139,23 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
     };
     skipRef.current = () => {
       cancelled = true;
-      scene.setProgress(growth);
       setFlash(null);
-      landedRef.current = false;
-      finish();
-      if (stage !== target) setStage(target);
+      scene.fastForward().then(() => {
+        scene.setProgress(growth);
+        scene.setForm(target);
+        setShownStage(target);
+        finish();
+      });
     };
-    if (target < stage) {
+    if (target < formRef.current) {
       // 取消勾选退回了上一形态：静默切换
-      shownRef.current = growth;
-      saveSeen(storageKey, growth);
-      setStage(target);
+      scene.setProgress(growth);
+      scene.setForm(target);
+      setShownStage(target);
+      finish();
       return () => { cancelled = true; };
     }
     const events = growthEvents(from, growth).filter(e => e.kind !== 'leap');
-    // 跃门后的新形态已建好：金光散去，露出从门上落下的新形态
-    if (landedRef.current) {
-      setFlash(f => (f ? { ...f, out: true } : f));
-      setTimeout(() => setFlash(null), 900);
-    }
     (async () => {
       busyRef.current = true;
       mount.dataset.growing = 'true';
@@ -169,25 +166,17 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
         if (e.kind === 'gem') await scene.playGems(e.from, e.to);
       }
       shownRef.current = growth;
-      if (cancelled) return;
-      if (target > stage) {
-        // 刚跃门落位的新形态：先等它落稳再跃下一级
-        if (landedRef.current) await new Promise(r => setTimeout(r, 1400));
+      while (!cancelled && formRef.current < target) {
+        const next = formRef.current + 1;
+        await new Promise(r => setTimeout(r, 500));
         if (cancelled) return;
-        await scene.playLeap();
-        if (cancelled) return;
-        const next = stage + 1;
-        setFlash({ text: next === 5 ? (zh ? '点睛 · 五爪金龙' : 'Awakened') : `${zh ? '化为' : 'Became'} · ${STAGE_NAMES[next - 1]}`, out: false });
-        // 金光铺满后再重建：新形态的几何在光后面生成
-        await new Promise(r => setTimeout(r, 600));
-        if (cancelled) return;
-        introRef.current = true;
-        landedRef.current = true;
-        setStage(next);
-        return;
+        await scene.playEvolve(next, () => {
+          setShownStage(next);
+          setFlash({ text: next === 5 ? (zh ? '点睛 · 五爪金龙' : 'Awakened') : `${zh ? '化为' : 'Became'} · ${STAGE_NAMES[next - 1]}`, out: false });
+          setTimeout(() => setFlash(null), 2600);
+        });
       }
-      landedRef.current = false;
-      finish();
+      if (!cancelled) finish();
     })();
     return () => { cancelled = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -325,7 +314,7 @@ const DragonRoadmap: React.FC<Props> = ({ paths, currentLang, onOpen, focusPathI
               <span className="dragon-engrave-name">{zh ? `从「${hintPath.path.name}」点亮第一笔` : `Start with ${hintPath.path.nameEn}`}</span>
             </div>
           )}
-          {flash && <div className={`dragon-leap-flash${flash.out ? ' is-out' : ''}`} aria-hidden="true"><span>{flash.text}</span></div>}
+          {flash && <div className="dragon-evolve-title" aria-hidden="true"><span>{flash.text}</span></div>}
         </div>
       )}
 

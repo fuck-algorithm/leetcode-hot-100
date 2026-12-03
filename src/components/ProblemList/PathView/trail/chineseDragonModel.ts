@@ -94,10 +94,6 @@ export function scaleGeometry() {
   return g;
 }
 
-/** 龙首距离场雕塑与头鳞摆放的缓存（只依赖配色，与形态无关） */
-const SCULPT_CACHE = new Map<string, THREE.BufferGeometry>();
-const SCALE_CACHE = new Map<string, { transforms: THREE.Matrix4[]; colors: THREE.Color[] }>();
-
 export function createChineseDragonModel(completed: boolean, options: { includeNeck?: boolean } = {}): ChineseDragonModel {
   const palette = dragonPalette(completed);
   const root = new THREE.Group();
@@ -149,14 +145,6 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   const strand = (name: string, pts: Point[], r: number, m: THREE.Material, parent: THREE.Object3D = head, segments = 40, sides = 10) =>
     mesh(taperedTube(pts, r, segments, sides), m, name, parent);
   const sculpt = (field: SculptField, min: Point, max: Point, resolution: number, name: string, parent: THREE.Object3D = head) => {
-    // 距离场雕塑与形态无关、耗时上秒：同一页面内只雕一次，之后复制几何体
-    const cacheKey = `${name}:${resolution}:${palette.skin}`;
-    const cached = SCULPT_CACHE.get(cacheKey);
-    const mat = skin.clone();
-    mat.color.set('#ffffff');
-    mat.vertexColors = true;
-    materials.push(mat);
-    if (cached) return mesh(cached.clone(), mat, name, parent);
     const geometry = sculptSurface(field, v(min), v(max), resolution);
     // Geometric pores and soft skin variation; no image cards or face textures.
     const pos = geometry.getAttribute('position');
@@ -172,7 +160,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
       colors.push(c.r, c.g, c.b);
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-    SCULPT_CACHE.set(cacheKey, geometry.clone());
+    const mat = skin.clone();
+    mat.color.set('#ffffff');
+    mat.vertexColors = true;
+    materials.push(mat);
     return mesh(geometry, mat, name, parent);
   };
   sculpt(dragonSkullField, [-1.2, -0.5, -1.1], [1.2, 1.8, 2.16], 72, 'sculpted-skull');
@@ -334,10 +325,8 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   // Thousands of true overlapping scales follow the SDF's normals around the skull.
   const scaleGeo = scaleGeometry();
 
-  const scaleKey = `skull-scales:${palette.scales}`;
-  const cachedScales = SCALE_CACHE.get(scaleKey);
-  const transforms: THREE.Matrix4[] = cachedScales ? cachedScales.transforms : [];
-  const scaleColors: THREE.Color[] = cachedScales ? cachedScales.colors : [];
+  const transforms: THREE.Matrix4[] = [];
+  const scaleColors: THREE.Color[] = [];
   const dummy = new THREE.Object3D();
   const addScale = (origin: THREE.Vector3, direction: THREE.Vector3, size: number, seed: number) => {
     const p = origin.clone();
@@ -362,17 +351,16 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     const c = dragonScalePigment(completed, temple * (p.z < 0.7 ? 0.9 : 0.3), seed);
     scaleColors.push(c);
   };
-  if (!cachedScales) for (let row = 0; row < 24; row++) for (let col = 0; col < 23; col++) {
+  for (let row = 0; row < 24; row++) for (let col = 0; col < 23; col++) {
     const x = -0.99 + col * 0.087 + (row % 2) * 0.043;
     const y = -0.08 + row * 0.073;
     addScale(new THREE.Vector3(x, y, 3), new THREE.Vector3(0, 0, -1), 0.052 + row * 0.0007, row * 23 + col);
   }
-  if (!cachedScales) for (const s of [-1, 1]) for (let row = 0; row < 20; row++) for (let col = 0; col < 22; col++) {
+  for (const s of [-1, 1]) for (let row = 0; row < 20; row++) for (let col = 0; col < 22; col++) {
     const y = -0.07 + row * 0.078;
     const z = -0.75 + col * 0.11 + (row % 2) * 0.055;
     addScale(new THREE.Vector3(s * 2, y, z), new THREE.Vector3(-s, 0, 0), 0.054, row * 47 + col);
   }
-  if (!cachedScales) SCALE_CACHE.set(scaleKey, { transforms, colors: scaleColors });
   const scales = new THREE.InstancedMesh(scaleGeo, scaleMat, transforms.length);
   scales.name = 'anatomical-scales';
   transforms.forEach((matrix, i) => { scales.setMatrixAt(i, matrix); scales.setColorAt(i, scaleColors[i]); });

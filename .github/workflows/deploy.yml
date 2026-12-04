@@ -4,6 +4,8 @@ on:
   push:
     branches:
       - main
+  # 手动兜底：GitHub 偶发漏触发 push 事件时，用 Actions 页面或 gh workflow run 重新部署
+  workflow_dispatch:
 
 permissions:
   contents: read

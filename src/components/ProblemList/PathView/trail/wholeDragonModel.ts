@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { createChineseDragonModel, scaleGeometry } from './chineseDragonModel';
-import { dragonPalette, dragonScalePigment } from './dragonPalette';
+import { dragonPalette, dragonBodyScalePigment } from './dragonPalette';
 import { samplePathPoints } from './spine';
 import { createDragonLimb, animateDragonClaw } from './dragonClawModel';
 import { bodyDisplacement, installBodyMotion } from './dragonMotion';
@@ -13,9 +13,18 @@ export interface WholeDragonLayout {
 }
 
 /** Planar path, genuinely round cross-section: +Z is towards the user. */
-export function sweptDragonBody(curve: THREE.CatmullRomCurve3, radiusAt: (t: number) => number, segments: number) {
+export function sweptDragonBody(
+  curve: THREE.CatmullRomCurve3,
+  radiusAt: (t: number) => number,
+  segments: number,
+  completed = false
+) {
   const sides = 20;
-  const positions: number[] = [], indices: number[] = [];
+  const positions: number[] = [], colors: number[] = [], indices: number[] = [];
+  const palette = dragonPalette(completed);
+  const dorsal = new THREE.Color(palette.skinDeep);
+  const belly = new THREE.Color(palette.skinLight);
+  const flank = new THREE.Color(palette.flank);
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const p = curve.getPointAt(t), tangent = curve.getTangentAt(t);
@@ -23,7 +32,17 @@ export function sweptDragonBody(curve: THREE.CatmullRomCurve3, radiusAt: (t: num
     const r = radiusAt(t);
     for (let j = 0; j <= sides; j++) {
       const a = j / sides * Math.PI * 2;
-      positions.push(p.x + side.x * Math.cos(a) * r, p.y + side.y * Math.cos(a) * r, p.z + Math.sin(a) * r);
+      // 蛇腹：皮肤横截面**不是正圆**。在背腹方向压扁（腹面略平），
+      // 侧面半径略大，读起来才像一段有肌肉的身体，而不是一根水管/香肠。
+      const flatten = 1 - 0.16 * Math.max(0, Math.sin(a)) + 0.06 * Math.max(0, -Math.sin(a));
+      const bulge = 1 + 0.04 * Math.cos(a * 2);
+      positions.push(p.x + side.x * Math.cos(a) * r * bulge, p.y + side.y * Math.cos(a) * r * bulge, p.z + Math.sin(a) * r * flatten);
+      // +Z 朝镜头一侧是腹部（浅奶油金），-Z 是背脊（深琥珀），
+      // 侧面是赤铜过渡。有了这层顶点色，鳞缝里露出的皮肤不再是一片死金。
+      const toward = (Math.sin(a) + 1) / 2;
+      const c = dorsal.clone().lerp(belly, 0.1 + toward * 0.78);
+      c.lerp(flank, Math.abs(Math.cos(a)) * 0.22);
+      colors.push(c.r, c.g, c.b);
     }
   }
   for (let i = 0; i < segments; i++) for (let j = 0; j < sides; j++) {
@@ -32,6 +51,7 @@ export function sweptDragonBody(curve: THREE.CatmullRomCurve3, radiusAt: (t: num
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
   geometry.computeBoundingSphere();
@@ -42,10 +62,10 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   const root = new THREE.Group();
   root.name = 'whole-volumetric-dragon';
   const palette = dragonPalette(completed);
-  const skin = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.48, metalness: 0.16 });
-  const scaleMaterial = new THREE.MeshStandardMaterial({ color: palette.scales, roughness: 0.43, metalness: 0.18, side: THREE.DoubleSide });
-  const belly = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.5, metalness: 0.12 });
-  const finMat = new THREE.MeshStandardMaterial({ color: palette.fin, roughness: 0.56, metalness: 0.12, side: THREE.DoubleSide });
+  const skin = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.46, metalness: 0.2, envMapIntensity: 0.7 });
+  const scaleMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.37, metalness: 0.3, side: THREE.DoubleSide, envMapIntensity: 0.95 });
+  const belly = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.46, metalness: 0.16, envMapIntensity: 0.75 });
+  const finMat = new THREE.MeshStandardMaterial({ color: palette.fin, roughness: 0.54, metalness: 0.14, side: THREE.DoubleSide, envMapIntensity: 0.7 });
   const points: THREE.Vector3[] = [];
   for (const d of layout.paths) for (const p of samplePathPoints(d, 7)) {
     const v = new THREE.Vector3(p.x, -p.y, 0);
@@ -81,56 +101,75 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const muscle = 1 + 0.026 * Math.sin(t * length / 57) * Math.sin(Math.PI * t);
     return tailFade * (base + neck * neck * (headScale * 0.56 - base)) * muscle;
   };
-  const bodyGeometry = sweptDragonBody(curve, radiusAt, Math.min(2200, Math.ceil(length / 4)));
+  const bodyGeometry = sweptDragonBody(curve, radiusAt, Math.min(2200, Math.ceil(length / 4)), completed);
   const body = new THREE.Mesh(bodyGeometry, skin);
   body.name = 'continuous-tail-body-neck';
   body.receiveShadow = true;
   root.add(body);
   // 鳞片密度：之前每 6.2px 一排、每排 12 列，结果是满身细密条纹（像蛇皮）。
-  // 现在一排间隔放大到 ~11px、每排 9 片，只贴在**背侧 2/3 圈**，
+  // 现在一排间隔 ~9px、每排 13 片，只贴在**背侧 2/3 圈**，
   // 腹部留给腹甲——这样鳞片才是一枚枚"片"，而不是连续条纹。
-  const scaleGeo = scaleGeometry();
-  const rows = Math.ceil(length / 11);
-  const perRow = 9;
+  const scaleGeo = scaleGeometry(completed);
+  const rows = Math.ceil(length / 9);
+  const perRow = 13;
   const scales = new THREE.InstancedMesh(scaleGeo, scaleMaterial, (rows + 1) * perRow);
   scales.name = 'body-geometric-scales';
-  const plates = new THREE.InstancedMesh(new THREE.SphereGeometry(1, 10, 6), belly, rows + 1);
+  // 腹甲：用同一片"瓦"几何放大成腹鳞板，而不是一排压扁的球——
+  // 球板在侧面看是椭圆贴片，才会读成"骷髅肋骨"。
+  const plates = new THREE.InstancedMesh(scaleGeo, belly, rows + 1);
   plates.name = 'segmented-belly-armour';
   const dummy = new THREE.Object3D();
   const posZ = new THREE.Vector3(0, 0, 1);
+  // 截面是背腹压扁的椭圆（与 sweptDragonBody 一致）。鳞片/腹甲的落点必须
+  // 乘同一个 flatten/bulge，否则按正圆算出来的位置会在背腹方向浮离皮肤。
+  const flattenAt = (a: number) => 1 - 0.16 * Math.max(0, Math.sin(a)) + 0.06 * Math.max(0, -Math.sin(a));
+  const bulgeAt = (a: number) => 1 + 0.04 * Math.cos(a * 2);
+  const surfaceAt = (p: THREE.Vector3, side: THREE.Vector3, a: number, r: number) => p.clone()
+    .addScaledVector(side, Math.cos(a) * r * bulgeAt(a))
+    .addScaledVector(posZ, Math.sin(a) * r * flattenAt(a));
   for (let i = 0; i <= rows; i++) {
     const t = i / rows, p = curve.getPointAt(t), tangent = curve.getTangentAt(t);
     const side = new THREE.Vector3(-tangent.y, tangent.x, 0).normalize();
     const r = radiusAt(t);
     for (let j = 0; j < perRow; j++) {
-      // 只覆盖背侧约 2/3 圈（角度从 -0.62π 到 +0.62π），腹侧留给腹甲
-      const angle = (-0.62 + (j / (perRow - 1)) * 1.24) * Math.PI + ((i % 2) ? 0.08 : -0.08);
+      // 只覆盖背侧约 3/4 圈（角度从 -0.66π 到 +0.66π），腹侧留给腹甲
+      const angle = (-0.66 + (j / (perRow - 1)) * 1.32) * Math.PI + ((i % 2) ? 0.06 : -0.06);
       const normal = side.clone().multiplyScalar(Math.cos(angle)).addScaledVector(posZ, Math.sin(angle));
-      dummy.position.copy(p).addScaledVector(normal, r * 1.005);
+      dummy.position.copy(surfaceAt(p, side, angle, r)).addScaledVector(normal, 0.02);
       // Y axis points along spine; Z along the radial normal (no Frenet flips).
       const xAxis = new THREE.Vector3().crossVectors(tangent, normal).normalize();
       const yAxis = new THREE.Vector3().crossVectors(normal, xAxis).normalize();
       dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, normal));
-      // 一枚鳞：横向 span 比纵向 row 略宽，弧面更像"瓦"
-      dummy.scale.set(Math.max(0.1, r * 0.42), 7.2, 2.0);
+      // 一枚鳞：横向略宽、纵向沿脊线拉长，弧面像"瓦"一样层层压叠
+      dummy.scale.set(Math.max(0.24, r * 0.72), 4.0, 2.4);
       dummy.updateMatrix();
       scales.setMatrixAt(i * perRow + j, dummy.matrix);
-      // 侧腹只是**明度下沉一档**（不再换青绿色相）
-      const flankAngle = Math.atan2(Math.sin(angle - 2.18), Math.cos(angle - 2.18));
-      const flank = Math.exp(-Math.pow(flankAngle / 0.7, 2));
-      const tint = dragonScalePigment(completed, flank, i * perRow + j);
+      // 色带位置用鳞片所在截面的 toward（a=π/2 为腹面，a=-π/2 为背脊）
+      const toward = (Math.sin(angle) + 1) / 2;
+      const tint = dragonBodyScalePigment(completed, toward, i * perRow + j);
+      // 稀疏点缀：极少数背侧鳞片泛一点玉青/亮金，像老龙的包浆。
+      // 用散列挑选而不是周期取模，落点不成条纹；比例控制在 3%/2% 以内，
+      // 远看仍是一条连续金鳞，近看才有零星的玉与高光。
+      const seed = i * perRow + j;
+      const hash = Math.sin(seed * 12.9898) * 43758.5453;
+      const pick = hash - Math.floor(hash);
+      if (toward < 0.55 && pick < 0.03) tint.lerp(new THREE.Color(palette.jade), 0.24);
+      else if (pick > 0.98) tint.lerp(new THREE.Color(palette.highlight), 0.2);
       scales.setColorAt(i * perRow + j, tint);
     }
-    // Broad ventral plates wrap round a lower front quadrant of the cylinder.
-    const normal = side.clone().multiplyScalar(-0.4).addScaledVector(posZ, 0.9165).normalize();
-    dummy.position.copy(p).addScaledVector(normal, r * 0.98);
+    // 腹甲：围绕身体正前方下缘的一排弧形横板，像真龙的"腹鳞"。
+    const normal = side.clone().multiplyScalar(-0.28).addScaledVector(posZ, 0.9598).normalize();
+    dummy.position.copy(surfaceAt(p, side, Math.atan2(0.9598, -0.28), r * 0.97));
     const plateX = new THREE.Vector3().crossVectors(tangent, normal).normalize();
     const plateY = new THREE.Vector3().crossVectors(normal, plateX).normalize();
     dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(plateX, plateY, normal));
-    dummy.scale.set(r * 0.4, 2.7, 0.7);
+    dummy.rotateZ(Math.PI / 2);
+    // 横向铺满腹面、纵向只有一条窄带：腹鳞是横板，不是圆斑
+    dummy.scale.set(r * 0.62, r * 0.5, 0.9);
     dummy.updateMatrix();
     plates.setMatrixAt(i, dummy.matrix);
-    plates.setColorAt(i, new THREE.Color(palette.belly).lerp(new THREE.Color(palette.highlight), 0.13 + 0.08 * Math.sin(i * 0.7)));
+    plates.setColorAt(i, new THREE.Color(palette.belly).lerp(new THREE.Color(palette.bellyLight), 0.28 + 0.22 * Math.sin(i * 0.7))
+      .lerp(new THREE.Color(palette.highlight), 0.1));
   }
   scaleMaterial.color.set('#ffffff');
   belly.color.set('#ffffff');
@@ -145,7 +184,7 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
    * 也就是 -y 方向。这里的 "背" 取 (0,-1,0)，因为画布 y 轴向下。
    */
   const finPositions: number[] = [], finIndices: number[] = [], finColors: number[] = [];
-  const finSegments = Math.ceil(length / 4);
+  const finSegments = Math.ceil(length / 3);
   const dorsal = new THREE.Vector3(0, -1, 0);
   for (let i = 0; i <= finSegments; i++) {
     const t = i / finSegments;
@@ -154,8 +193,9 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     // 背侧方向：屏幕平面内的 -y，与切线正交化（保证永远垂直于身体走向）
     const back = dorsal.clone().addScaledVector(tangent, -dorsal.dot(tangent)).normalize();
     const radius = radiusAt(t);
-    const wave = 0.3 + 0.7 * Math.pow(Math.abs(Math.sin(t * length / 22 * Math.PI)), 1.5);
-    const h = (5 + radius * 0.42) * wave * Math.min(1, t * 40, (1 - t) * 25);
+    // 背鳍是**尖脊**而不是一排格子：尖端上翻、基部收窄，鳍从远看是一条锯齿状的背脊线
+    const wave = 0.35 + 0.65 * Math.pow(Math.abs(Math.sin(t * length / 26 * Math.PI)), 1.2);
+    const h = (7 + radius * 0.62) * wave * Math.min(1, t * 40, (1 - t) * 25) * (1 + 0.35 * Math.sin(t * length * 0.35));
     // 鳍膜有厚度（z 方向 ±0.9），但只占背缘一条，不遮挡身体正面
     for (const dz of [-0.9, 0.9]) for (const edge of [0, 1]) {
       const across = radius - 0.5 + edge * h;
@@ -202,7 +242,9 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     // 这两者之间有足够空白容纳一片尾鳍）
     // 鳍座放在「开始」胶囊与节点圆之间那条空白的中线附近
     const hub = new THREE.Vector3(tailTip.x - 6, tailTip.y - 52, 0);
-    const fanPositions: number[] = [], fanIndices: number[] = [];
+    const fanPositions: number[] = [], fanColors: number[] = [], fanIndices: number[] = [];
+    const fanRoot = new THREE.Color(palette.fin);
+    const fanTip = new THREE.Color(palette.finTip);
     const rays = 11;                // 扇面上的射线（骨梁）
     const span = Math.PI * 0.95;    // 张角 ~170°：一片干净的扇，不会拖到节点下方
     const R = 52;                   // 鳍展半径（节点圆半径约 56，留出空白）
@@ -219,7 +261,9 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       const rootY = hub.y + dirY * 2 - rootW * 0.15;
       for (const z of [-0.7, 0.7]) {
         fanPositions.push(rootX, rootY, z);
+        fanColors.push(fanRoot.r, fanRoot.g, fanRoot.b);
         fanPositions.push(hub.x + dirX * rr, hub.y + dirY * rr, z);
+        fanColors.push(fanTip.r, fanTip.g, fanTip.b);
       }
     }
     // 每个射线 4 个顶点：[内-左z, 外-左z, 内-右z, 外-右z]
@@ -234,9 +278,13 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     }
     const fanGeo = new THREE.BufferGeometry();
     fanGeo.setAttribute('position', new THREE.Float32BufferAttribute(fanPositions, 3));
+    fanGeo.setAttribute('color', new THREE.Float32BufferAttribute(fanColors, 3));
     fanGeo.setIndex(fanIndices);
     fanGeo.computeVertexNormals();
-    const fan = new THREE.Mesh(fanGeo, finMat);
+    const fanMat = finMat.clone();
+    fanMat.color.set('#ffffff');
+    fanMat.vertexColors = true;
+    const fan = new THREE.Mesh(fanGeo, fanMat);
     fan.name = 'solid-caudal-fin';
     root.add(fan);
     // 尾柄：把鳍根与尾身连起来，不留下悬空的扇形
@@ -269,11 +317,17 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const p = curve.getPointAt(t);
     const sign = i % 2 ? -1 : 1;
     const leg = createDragonLimb(completed);
+    // 肩部要**嵌进**身体：之前把肩膀放在轴线外侧 r*0.55 处，
+    // 手臂像贴上去的玩具胳膊，肩球完全露在形体外面。
+    // 现在肩膀中心沿身体法线内收半个半径，再用四肢的胖肩球包住这一节。
     leg.position.copy(p);
-    leg.position.x += sign * radiusAt(t) * 0.55;
-    leg.position.z += 5;
-    leg.rotation.z = sign * -0.15;
-    const scale = layout.width < 560 ? 0.82 : 1.12;
+    const radial = new THREE.Vector3(-curve.getTangentAt(t).y, curve.getTangentAt(t).x, 0).normalize();
+    leg.position.addScaledVector(radial, sign * radiusAt(t) * 0.18);
+    leg.position.z += 4;
+    // 让臂根更靠近体表、朝向斜下方：前肢与后肢用不同姿态，四只爪子才不会像四根相同的图钉。
+    leg.rotation.z = sign * (-0.28 + (i < 2 ? 0.06 : -0.1));
+    leg.rotation.y = sign * 0.12 * (i < 2 ? 1 : -1);
+    const scale = layout.width < 560 ? 0.86 : 1.16;
     leg.scale.set(sign * scale, scale, scale);
     root.add(leg);
     legs.push(leg);

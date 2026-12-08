@@ -1,0 +1,72 @@
+/* Independent render of the whole body/tail/legs in the production orthographic frame.
+ * node scripts/review-dragon-body.cjs [outDir]
+ * Optional DRAGON_HIDE=a,b,c hides named objects to isolate visual elements. */
+const fs = require('node:fs');
+const path = require('node:path');
+const ts = require('typescript');
+const puppeteer = require('puppeteer');
+const original = require.extensions['.ts'];
+require.extensions['.ts'] = (module, filename) => {
+  const source = fs.readFileSync(filename, 'utf8');
+  module._compile(ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2018, esModuleInterop: true } }).outputText, filename);
+};
+const THREE = require('three');
+const { createWholeDragonModel } = require('../src/components/ProblemList/PathView/trail/wholeDragonModel.ts');
+const width = 680;
+const model = createWholeDragonModel({
+  width,
+  paths: ['M 330 120 C 470 260 190 420 330 560', 'M 330 560 C 500 720 210 860 350 1020', 'M 350 1020 C 460 1120 250 1180 330 1260'],
+  head: { x: 340, y: 1360, size: 420 },
+}, false);
+model.root.updateMatrixWorld(true);
+model.root.traverse(obj => {
+  if (obj instanceof THREE.Mesh && obj.geometry.type !== 'BufferGeometry') obj.geometry = new THREE.BufferGeometry().copy(obj.geometry);
+});
+const serialized = model.root.toJSON();
+require.extensions['.ts'] = original;
+(async () => {
+  const output = process.env.DRAGON_OUTPUT || 'artifacts/dragon-head';
+  fs.mkdirSync(output, { recursive: true });
+  const hide = (process.env.DRAGON_HIDE || '').split(',').filter(Boolean);
+  const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+  try {
+    const page = await browser.newPage();
+    const errors = [];
+    page.on('pageerror', error => errors.push(error.message));
+    await page.setViewport({ width: 680, height: 760 });
+    await page.setContent('<html><body style="margin:0;background:#fff"></body></html>');
+    await page.addScriptTag({ path: path.join(path.dirname(require.resolve('three')), 'three.js') });
+    await page.evaluate(({ data, hide }) => {
+      const THREE = window.THREE;
+      const renderer = new THREE.WebGLRenderer({ antialias: true });
+      renderer.setSize(680, 760);
+      renderer.setClearColor('#ffffff');
+      renderer.outputColorSpace = THREE.SRGBColorSpace;
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+      renderer.toneMappingExposure = 1.0;
+      document.body.appendChild(renderer.domElement);
+      const scene = new THREE.Scene();
+      scene.add(new THREE.HemisphereLight(0xe9eff7, 0x513326, 1.0));
+      const key = new THREE.DirectionalLight(0xffecd4, 2.7); key.position.set(-600, 900, 1200); scene.add(key);
+      const fill = new THREE.DirectionalLight(0xb8d1e7, 0.62); fill.position.set(650, -200, 650); scene.add(fill);
+      const rim = new THREE.DirectionalLight(0xffad65, 1.25); rim.position.set(400, 500, -600); scene.add(rim);
+      const env = new THREE.Scene();
+      env.add(new THREE.Mesh(new THREE.SphereGeometry(40, 32, 16), new THREE.MeshBasicMaterial({ color: 0xc98a3c, side: THREE.BackSide })));
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(env, 0.03).texture;
+      const root = new THREE.ObjectLoader().parse(data);
+      for (const name of hide) { const o = root.getObjectByName(name); if (o) o.visible = false; }
+      scene.add(root);
+      const camera = new THREE.OrthographicCamera(0, 680, 0, -760, 0.1, 5000);
+      camera.position.z = 2000;
+      window.__view = (cy) => { camera.top = -(cy - 380); camera.bottom = -(cy + 380); camera.updateProjectionMatrix(); renderer.render(scene, camera); };
+      window.__loaded = true;
+    }, { data: serialized, hide });
+    for (const [name, cy] of [['middle', 520], ['lower', 900], ['legs', 700]]) {
+      await page.evaluate(cy => window.__view(cy), cy);
+      await page.screenshot({ path: path.join(output, `body-study-${name}.png`) });
+    }
+    if (errors.length) throw new Error(errors.join('\n'));
+    console.log(`PASS: body turntable rendered to ${output}`);
+  } finally { await browser.close(); }
+})().catch(error => { console.error(error); process.exitCode = 1; });

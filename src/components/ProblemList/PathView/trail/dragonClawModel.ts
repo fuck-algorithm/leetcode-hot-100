@@ -12,12 +12,27 @@ export function createDragonLimb(completed: boolean) {
   const root = new THREE.Group();
   root.name = 'anatomical-3d-claw';
   const skin = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.56, metalness: 0.12 });
+  // 四肢皮肤走顶点色（下侧深、关节压暗），需要白色底 + vertexColors
+  const skinTint = skin.clone();
+  skinTint.color.set('#ffffff');
+  skinTint.vertexColors = true;
   const scute = new THREE.MeshStandardMaterial({ color: palette.scales, roughness: 0.47, metalness: 0.17, side: THREE.DoubleSide });
   scute.color.lerp(new THREE.Color(palette.skin), 0.3);
+  const scuteScale = scute.clone();
+  scuteScale.color.set('#ffffff');
+  scuteScale.vertexColors = true;
+  scuteScale.roughness = 0.4;
+  scuteScale.metalness = 0.26;
+  scuteScale.envMapIntensity = 0.9;
+  // 鳞片色相与身体同一条连续色带，不做逐片花斑。
   const cuff = new THREE.MeshStandardMaterial({ color: palette.flank, roughness: 0.55, metalness: 0.1 });
   const padMat = new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.83, metalness: 0 });
-  const horn = new THREE.MeshStandardMaterial({ color: '#503427', roughness: 0.3, metalness: 0.08 });
-  const tipMat = new THREE.MeshStandardMaterial({ color: '#d8b87b', roughness: 0.35, metalness: 0.08 });
+  const horn = new THREE.MeshStandardMaterial({ color: palette.talon, roughness: 0.3, metalness: 0.1 });
+  // 爪尖走顶点色渐变，材质底色必须为白，否则基色会和顶点色相乘、
+  // 把"青铜根 → 象牙梢"整根压成黑钉。
+  horn.color.set('#ffffff');
+  horn.vertexColors = true;
+  const tipMat = new THREE.MeshStandardMaterial({ color: palette.talonTip, roughness: 0.32, metalness: 0.06 });
   const crease = new THREE.MeshStandardMaterial({ color: '#794717', roughness: 0.9 });
   const sphere = new THREE.SphereGeometry(1, 18, 12);
   const part = (name: string, pos: Point, scale: Point, mat: THREE.Material, parent: THREE.Object3D = root) => {
@@ -35,7 +50,7 @@ export function createDragonLimb(completed: boolean) {
     return mesh;
   };
   const muscles: number[][] = [
-    [-1, -1, 0, 11, 13, 9], [8, -5, 1, 13, 8.2, 8], [18, -13, 2, 8.2, 10, 7.4],
+    [-2, 0, 0, 9.4, 11.2, 8], [8, -5, 1, 12, 7.6, 7.4], [18, -13, 2, 8.2, 10, 7.4],
     [19, -23, 4, 6.8, 9.5, 6.5], [29, -28, 7, 13, 6.5, 6],
     [40, -27, 9, 10.5, 7.8, 5.8], [46, -26, 9, 10, 11.5, 5.6],
   ];
@@ -44,7 +59,7 @@ export function createDragonLimb(completed: boolean) {
     for (const m of muscles) d = smoothUnion(d, ellipsoidDistance(x, y, z, m[0], m[1], m[2], m[3], m[4], m[5]), 3.2);
     return d;
   };
-  const arm = new THREE.Mesh(sculptSurface(field, new THREE.Vector3(-14, -41, -12), new THREE.Vector3(59, 14, 20), 52), skin);
+  const arm = new THREE.Mesh(sculptSurface(field, new THREE.Vector3(-14, -41, -12), new THREE.Vector3(59, 14, 20), 52), skinTint);
   arm.name = 'fused-limb-sculpt';
   const grainSkin = (geometry: THREE.BufferGeometry) => {
     const p = geometry.getAttribute('position'), n = geometry.getAttribute('normal');
@@ -53,6 +68,23 @@ export function createDragonLimb(completed: boolean) {
       p.setXYZ(i, p.getX(i) + n.getX(i) * grain, p.getY(i) + n.getY(i) * grain, p.getZ(i) + n.getZ(i) * grain);
     }
   };
+  // 1) 皮肤顶点色：下侧偏深、关节处压暗，四肢不再是同色塑料管
+  {
+    const p = arm.geometry.getAttribute('position');
+    const colors = new Float32Array(p.count * 3);
+    const deep = new THREE.Color(palette.skinDeep);
+    const light = new THREE.Color(palette.skinLight);
+    for (let i = 0; i < p.count; i++) {
+      const y = p.getY(i);
+      const t = THREE.MathUtils.clamp((y + 40) / 50, 0, 1);
+      const c = new THREE.Color(palette.skin).lerp(deep, (1 - t) * 0.55).lerp(light, t * 0.3);
+      // 关节褶处自然更深
+      const jointDark = Math.exp(-Math.pow((p.getX(i) - 19) / 4, 2)) + Math.exp(-Math.pow((p.getX(i) - 40) / 4, 2));
+      c.lerp(deep, Math.min(0.45, jointDark * 0.4));
+      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
+    }
+    arm.geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  }
   grainSkin(arm.geometry);
   root.add(arm);
   // Semantic landmarks retain their actual bone/joint positions, not decorative balls.
@@ -93,6 +125,23 @@ export function createDragonLimb(completed: boolean) {
     const talonPts: Point[] = [[l * 0.91, -6.5, -1.5], [l + 4, -8.5, 0], [l + 7, -14, 0.5], [l + 5, -21, -1.7], [l, -24, -3]];
     const talon = strand(`curved-talon-${i}`, talonPts, 3.6, horn, digit);
     talon.scale.z = 0.76;
+    // 爪尖由根到梢的**渐变**：根深、腹侧一道浅色磨痕，先是一根黑钉。
+    {
+      const colors: number[] = [];
+      // 与 strand() 里的 taperedTube(pts, radius, 30, 12) 对齐：顶点数 (30+1)*(12+1)
+      const seg = 30, sides = 12;
+      // 根段不再是近黑：暗褐先提到暖青铜，再从 1/4 处开始向象牙金过渡，
+      // 远看是一只"青铜钩"，近看才有骨白爪尖，而不是四根黑钉。
+      const root = new THREE.Color(palette.talon).lerp(new THREE.Color('#8a5a2a'), 0.5);
+      const tip = new THREE.Color(palette.talonTip);
+      for (let r = 0; r <= seg; r++) {
+        const t = r / seg;
+        const c = root.clone().lerp(tip, THREE.MathUtils.smoothstep(t, 0.22, 0.94));
+        for (let j = 0; j <= sides; j++) colors.push(c.r, c.g, c.b);
+      }
+      talon.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      (talon.material as THREE.MeshStandardMaterial).vertexColors = true;
+    }
     strand('talon-ridge', talonPts.map(([x, y, z]) => [x, y + 0.25, z + 1.7]), 0.65, tipMat, digit);
     part('nail-cuticle', [l * 0.9, -6.1, -1.4], [3.3, 3.1, 3], scute, digit);
     for (const joint of [0.32, 0.66]) {
@@ -101,12 +150,14 @@ export function createDragonLimb(completed: boolean) {
     }
     digits.push(digit);
   });
-  const shield = scaleGeometry();
+  const shield = scaleGeometry(completed);
   const dummy = new THREE.Object3D();
   const zAxis = new THREE.Vector3(0, 0, 1);
   const transforms: THREE.Matrix4[] = [];
-  for (let row = 0; row < 15; row++) for (let col = 0; col < 11; col++) {
-    const x = -8 + row * 4, y = -37 + col * 4.1 + (row % 2) * 2;
+  // 鳞板更密、更小：之前 4×4 的格距配 2.2×2.8 的板，远看是一串大黄斑；
+  // 缩小到 2.6 格距、1.6×2.0 的板，才读成"覆瓦"。
+  for (let row = 0; row < 24; row++) for (let col = 0; col < 17; col++) {
+    const x = -8 + row * 2.6, y = -37 + col * 2.6 + (row % 2) * 1.3;
     // Project each scute onto the fused skin; no loose scales hanging in space.
     let z = 25;
     let hit = false;
@@ -122,12 +173,16 @@ export function createDragonLimb(completed: boolean) {
     dummy.position.copy(p).addScaledVector(normal, 0.03);
     dummy.quaternion.setFromUnitVectors(zAxis, normal);
     dummy.rotateZ(-Math.PI / 2);
-    dummy.scale.set(2.2, 2.8, 0.85);
+    dummy.scale.set(1.55, 1.95, 0.6);
     dummy.updateMatrix(); transforms.push(dummy.matrix.clone());
   }
-  const plating = new THREE.InstancedMesh(shield, scute, transforms.length);
+  const plating = new THREE.InstancedMesh(shield, scuteScale, transforms.length);
   plating.name = 'claw-imbricated-scutes';
-  transforms.forEach((matrix, i) => plating.setMatrixAt(i, matrix));
+  const limbTint = new THREE.Color(palette.scales).lerp(new THREE.Color(palette.scalesLight), 0.18);
+  transforms.forEach((matrix, i) => {
+    plating.setMatrixAt(i, matrix);
+    plating.setColorAt(i, limbTint.clone().multiplyScalar(0.94 + 0.06 * Math.sin(i * 1.7)));
+  });
   root.add(plating);
   strand('wrist-pigment-fold', [[31, -32, 10], [35, -27, 13], [38, -23, 12]], 0.9, cuff);
   strand('wrist-pigment-fold', [[34, -33, 10], [38, -28, 14], [41, -23, 13]], 0.65, cuff);
@@ -152,9 +207,12 @@ export function createDragonLimb(completed: boolean) {
       dummy.scale.set(1.65, 2.3, 0.65);
       dummy.updateMatrix(); matrices.push(dummy.matrix.clone());
     }
-    const plates = new THREE.InstancedMesh(shield, scute, matrices.length);
+    const plates = new THREE.InstancedMesh(shield, scuteScale, matrices.length);
     plates.name = 'digital-scutes';
-    matrices.forEach((matrix, index) => plates.setMatrixAt(index, matrix));
+    matrices.forEach((matrix, index) => {
+      plates.setMatrixAt(index, matrix);
+      plates.setColorAt(index, limbTint.clone().multiplyScalar(0.9 + 0.05 * Math.sin(index * 2.1)));
+    });
     digit.add(plates);
   });
   root.userData.digitFields = digitFields;

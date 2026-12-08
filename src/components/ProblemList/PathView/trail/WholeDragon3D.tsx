@@ -4,7 +4,7 @@ import TrailConnectors, { TrailConnection } from './TrailConnectors';
 import { ChineseDragonHead } from './ChineseDragonHead';
 import { createWholeDragonModel } from './wholeDragonModel';
 import { attentionTarget, restingAttention } from './dragonMotion';
-import { addDragonLighting, DRAGON_EXPOSURE } from './dragonLighting';
+import { addDragonLighting, disposeDragonLighting, DRAGON_EXPOSURE } from './dragonLighting';
 
 interface Props {
   width: number;
@@ -36,7 +36,7 @@ export const WholeDragon3D: React.FC<Props> = ({ width, height, connections, hea
     const scene = new THREE.Scene();
     const camera = new THREE.OrthographicCamera(0, width, 0, -1, 0.1, 5000);
     camera.position.z = 2000;
-    addDragonLighting(scene);
+    addDragonLighting(scene, renderer);
     const model = createWholeDragonModel({ width, paths: connections.map(c => c.d), head }, completed);
     scene.add(model.root);
     mount.dataset.claws = JSON.stringify(model.legs.map(leg => ({ x: leg.position.x, y: -leg.position.y })));
@@ -160,6 +160,7 @@ export const WholeDragon3D: React.FC<Props> = ({ width, height, connections, hea
       renderer.domElement.removeEventListener('webglcontextlost', lostContext);
       renderer.domElement.removeEventListener('webglcontextrestored', restoredContext);
       model.dispose();
+      disposeDragonLighting(scene);
       renderer.dispose();
       renderer.forceContextLoss();
       renderer.domElement.remove();

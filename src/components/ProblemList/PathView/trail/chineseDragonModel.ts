@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { dragonPalette, dragonScalePigment } from './dragonPalette';
+import { dragonPalette, dragonScalePigment, dragonScaleVertexColor, dragonSkinPigment } from './dragonPalette';
 import { ellipsoidDistance, fieldNormal, sculptSurface, smoothUnion, SculptField } from './dragonSculpt';
 
 /** Fully volumetric, bilaterally sculpted creature. All detail is authored geometry. */
@@ -42,7 +42,8 @@ export const dragonSkullField: SculptField = (x, y, z) => {
     d = smoothUnion(d, e(side * 0.59, 0.92, 0.54, 0.4, 0.21, 0.34), 0.18);
     d = smoothUnion(d, e(side * 0.47, -0.1, 1.29, 0.22, 0.22, 0.47), 0.14);
     // Orbital recess, not a dark disc pasted onto a planar skull.
-    d = Math.max(d, -e(side * 0.67, 0.65, 0.66, 0.25, 0.19, 0.26));
+    // 眼窝再深一点、口沿再收一点：眼球要"嵌"进骨头里，不能像两颗贴在脸上的玻璃珠。
+    d = Math.max(d, -e(side * 0.67, 0.64, 0.60, 0.3, 0.225, 0.33));
     d = Math.max(d, -e(side * 0.36, 0.22, 1.88, 0.135, 0.11, 0.2));
   }
   return d;
@@ -69,15 +70,22 @@ const jawField: SculptField = (x, y, z) => {
 };
 
 /** Curved overlapping shield, not an extruded 2D badge. +Z is the surface normal. */
-export function scaleGeometry() {
+export function scaleGeometry(completed = false) {
   const p: number[] = [0, 0, 0.11], index: number[] = [];
+  const colors: number[] = [];
   const n = 12;
+  const paint = (ring: number) => {
+    const c = dragonScaleVertexColor(completed, ring);
+    colors.push(c.r, c.g, c.b);
+  };
+  paint(0);
   for (let ring = 1; ring <= 3; ring++) {
     const r = ring / 3;
     for (let i = 0; i < n; i++) {
       const a = i / n * Math.PI * 2;
       const y = Math.cos(a);
       p.push(Math.sin(a) * (0.8 + y * 0.15) * r, y * r, 0.11 * (1 - r * r) + 0.025 * Math.sin(a * 2));
+      paint(ring);
     }
   }
   for (let i = 0; i < n; i++) index.push(0, 1 + i, 1 + (i + 1) % n);
@@ -87,11 +95,31 @@ export function scaleGeometry() {
   }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(p, 3));
+  g.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   // The ring runs clockwise when viewed from +Z; reverse its winding.
   for (let i = 0; i < index.length; i += 3) [index[i + 1], index[i + 2]] = [index[i + 2], index[i + 1]];
   g.setIndex(index);
   g.computeVertexNormals();
   return g;
+}
+
+/** 沿管道长度刷一条颜色渐变（根 → 中段 → 梢），用于鬃毛、龙须、龙角。 */
+function paintTubeGradient(
+  geometry: THREE.BufferGeometry,
+  segments: number,
+  sides: number,
+  root: THREE.Color,
+  mid: THREE.Color,
+  tip: THREE.Color
+) {
+  const colors: number[] = [];
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const c = root.clone().lerp(mid, THREE.MathUtils.smoothstep(t, 0, 0.55))
+      .lerp(tip, THREE.MathUtils.smoothstep(t, 0.5, 1));
+    for (let j = 0; j <= sides; j++) colors.push(c.r, c.g, c.b);
+  }
+  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 }
 
 export function createChineseDragonModel(completed: boolean, options: { includeNeck?: boolean } = {}): ChineseDragonModel {
@@ -103,28 +131,50 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   root.add(head);
   const materials: THREE.Material[] = [];
   const material = (color: string, roughness = 0.48, metalness = 0.12) => {
-    const m = new THREE.MeshPhysicalMaterial({ color, roughness, metalness, clearcoat: 0.12, clearcoatRoughness: 0.4 });
+    const m = new THREE.MeshPhysicalMaterial({
+      color, roughness, metalness,
+      clearcoat: 0.18, clearcoatRoughness: 0.35,
+      // 场景里有程序化环境贴图；给一个适中的反射强度，金鳞才有金属高光
+      envMapIntensity: 0.65,
+    });
     materials.push(m);
     return m;
   };
-  const skin = material(palette.skin, 0.5, 0.22);
-  const scaleMat = material(palette.scales, 0.46, 0.24);
+  const skin = material(palette.skin, 0.5, 0.2);
+  const scaleMat = material(palette.scales, 0.36, 0.3);
   scaleMat.color.set('#ffffff');
   scaleMat.side = THREE.DoubleSide;
-  const ridge = material(palette.highlight, 0.49, 0.18);
+  scaleMat.vertexColors = true;
+  scaleMat.envMapIntensity = 0.95;
+  const ridge = material(palette.highlight, 0.46, 0.2);
+  ridge.envMapIntensity = 0.8;
   const crease = material(completed ? '#344c26' : '#513a24', 0.75, 0);
-  const horn = material(palette.horn, 0.48, 0.07);
-  const hornTip = material(palette.hornTip, 0.56, 0.03);
-  const maneMat = material(palette.mane, 0.65, 0.05);
-  const maneLight = material(palette.maneLight, 0.63, 0.06);
-  const tooth = material('#ddc79a', 0.34, 0.02);
-  const accent = material(palette.flank, 0.5, 0.12);
-  const oral = material('#24181a', 0.86, 0);
-  const gum = material('#9e363e', 0.45, 0);
-  const tongueMat = material('#d57479', 0.4, 0);
-  const eyeWhite = material('#211c13', 0.25, 0);
-  const iris = material('#f5ad22', 0.3, 0.1);
-  const pupil = material('#070a08', 0.15, 0);
+  const horn = material(palette.horn, 0.4, 0.04);
+  const hornGradient = material('#ffffff', 0.4, 0.05);
+  hornGradient.vertexColors = true;
+  const hornTip = material(palette.hornTip, 0.52, 0.03);
+  const maneGradient = material('#ffffff', 0.58, 0.05);
+  maneGradient.vertexColors = true;
+  const maneLight = material(palette.maneLight, 0.58, 0.05);
+  maneLight.vertexColors = true;
+  const tooth = material(palette.tooth, 0.3, 0.02);
+  const accent = material(palette.flank, 0.48, 0.15);
+  const jade = material(palette.jade, 0.45, 0.08);
+  const oral = material(palette.oral, 0.86, 0);
+  // 鼻孔内壁是湿润黏膜，不是两个黑洞
+  const mucosa = material(palette.mucosa, 0.34, 0);
+  const gum = material(palette.gum, 0.42, 0);
+  const tongueMat = material(palette.tongue, 0.36, 0);
+  const eyeWhite = material(palette.sclera, 0.3, 0.02);
+  const iris = material(palette.iris, 0.26, 0.08);
+  iris.emissive = new THREE.Color(completed ? '#5a3a00' : '#5a2c00');
+  iris.emissiveIntensity = 0.42;
+  iris.clearcoat = 0.9;
+  const pupil = material('#070a08', 0.12, 0);
+  // 眶环：从眼睑内侧压出一圈深色骨环，眼睛"长在骨头里"而不是贴上去。
+  const limbal = material(palette.limbal, 0.55, 0.02);
+  const catchlight = new THREE.MeshBasicMaterial({ color: '#fff8ea', transparent: true, opacity: 0.9, depthWrite: false });
+  materials.push(catchlight);
   const cornea = new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.23, roughness: 0.06, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false });
   materials.push(cornea);
   const sphere = new THREE.SphereGeometry(1, 28, 20);
@@ -155,8 +205,8 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
       const grain = Math.sin(x * 87 + Math.sin(z * 53)) * Math.sin(y * 79 + z * 47);
       const amount = 0.0025 * grain;
       pos.setXYZ(i, x + normals.getX(i) * amount, y + normals.getY(i) * amount, z + normals.getZ(i) * amount);
-      const c = new THREE.Color(palette.skin);
-      c.multiplyScalar(0.93 + grain * 0.035 + 0.06 * Math.sin(x * 9 + y * 5 + z * 12));
+      const c = dragonSkinPigment(completed, x, y, z);
+      c.multiplyScalar(0.94 + grain * 0.035 + 0.05 * Math.sin(x * 9 + y * 5 + z * 12));
       colors.push(c.r, c.g, c.b);
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -194,7 +244,8 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   // Antlers are asymmetric, ridged bone and branching in all three dimensions.
   for (const s of [-1, 1]) {
     const pts: Point[] = [[s * 0.6, 1.25, -0.25], [s * 0.88, 1.77, -0.5], [s * 1.18, 2.16, -0.73], [s * 1.37, 2.56, -0.91], [s * 1.27, 2.9, -1.02]];
-    const antler = strand(`antler-${s < 0 ? 'near' : 'far'}`, pts, 0.17, horn, head, 64, 14);
+    const antler = strand(`antler-${s < 0 ? 'near' : 'far'}`, pts, 0.17, hornGradient, head, 64, 14);
+    paintTubeGradient(antler.geometry, 64, 14, new THREE.Color(palette.hornBase), new THREE.Color(palette.horn), new THREE.Color(palette.hornTip));
     const pos = antler.geometry.getAttribute('position');
     for (let i = 0; i < pos.count; i++) {
       const phase = i % 15 / 14 * Math.PI * 2;
@@ -211,8 +262,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
       ringMesh.position.copy(p);
       ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), hornCurve.getTangentAt(t));
     }
-    strand('antler-forward-prong', [[s * 0.86, 1.73, -0.45], [s * 0.67, 2.08, -0.1], [s * 0.73, 2.43, 0.12]], 0.1, horn);
-    strand('antler-outer-prong', [[s * 1.13, 2.1, -0.7], [s * 1.56, 2.2, -0.52], [s * 1.76, 2.52, -0.43]], 0.085, horn);
+    const forwardProng = strand('antler-forward-prong', [[s * 0.86, 1.73, -0.45], [s * 0.67, 2.08, -0.1], [s * 0.73, 2.43, 0.12]], 0.1, hornGradient);
+    paintTubeGradient(forwardProng.geometry, 40, 10, new THREE.Color(palette.hornBase), new THREE.Color(palette.horn), new THREE.Color(palette.hornTip));
+    const outerProng = strand('antler-outer-prong', [[s * 1.13, 2.1, -0.7], [s * 1.56, 2.2, -0.52], [s * 1.76, 2.52, -0.43]], 0.085, hornGradient);
+    paintTubeGradient(outerProng.geometry, 40, 10, new THREE.Color(palette.hornBase), new THREE.Color(palette.horn), new THREE.Color(palette.hornTip));
     strand('antler-dark-tip', [[s * 1.37, 2.56, -0.91], [s * 1.35, 2.75, -0.97], [s * 1.27, 2.9, -1.02]], 0.043, hornTip);
     ellipsoid('horn-root', [s * 0.6, 1.28, -0.25], [0.23, 0.16, 0.23], skin);
   }
@@ -221,14 +274,17 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   const eyes: THREE.Group[] = [];
   const eyelids: THREE.Mesh[] = [];
   const gazeGroups: THREE.Group[] = [];
+  const eyePivots: number[] = [];
   for (const s of [-1, 1]) {
     const eye = new THREE.Group();
     eye.name = s < 0 ? 'eye' : 'eye-far';
-    eye.position.set(s * 0.65, 0.65, 0.66);
-    eye.scale.setScalar(0.88);
-    eye.rotation.y = s * 0.62;
+    eye.position.set(s * 0.65, 0.66, 0.5);
+    // 眼球整体外缘收缩；下颌方向压暗（见下），半边嵌进骨头。
+    eye.scale.setScalar(0.82);
+    eye.rotation.y = s * 0.5;
     head.add(eye);
     eyes.push(eye);
+    eyePivots.push(0.55);
     ellipsoid('eye-globe', [0, 0, 0], [0.225, 0.195, 0.18], eyeWhite, eye);
     const gazeGroup = new THREE.Group();
     gazeGroup.name = 'iris-tracking';
@@ -247,17 +303,33 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     materials.push(fibreMat);
     gazeGroup.add(new THREE.LineSegments(fibreGeo, fibreMat));
     ellipsoid('corneal-shell', [0, 0, 0.142], [0.15, 0.148, 0.068], cornea, eye).castShadow = false;
+    // 眶环：一圈与皮肤同色的眼睑棱，把眼球和面骨接起来。
+    // 用深色环会变成一副"护目镜"；眼窝既然已经雕深，这里只需骨肉过渡。
+    const socketRing = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.023, 10, 28), skin);
+    socketRing.name = 'orbital-ring';
+    socketRing.position.set(0, 0, 0.15);
+    socketRing.scale.set(1, 1.06, 1);
+    eye.add(socketRing);
+    // 虹膜外缘的深色环（limbal ring），只压住虹膜最外一圈，不遮瞳孔
+    const limbalRing = new THREE.Mesh(new THREE.TorusGeometry(0.136, 0.011, 8, 26), limbal);
+    limbalRing.name = 'limbal-ring';
+    limbalRing.position.set(0, 0, 0.168);
+    gazeGroup.add(limbalRing);
+    // 角膜高光点：让眼睛有"湿润反光"，不再是两颗哑光玻璃珠
+    const glint = ellipsoid('eye-catchlight', [-0.05, 0.062, 0.203], [0.034, 0.025, 0.012], catchlight, eye);
+    glint.castShadow = false;
+    glint.renderOrder = 4;
     const lid = ellipsoid('nictitating-eyelid', [0, 0.22, 0.09], [0.235, 0.02, 0.13], skin, eye);
     eyelids.push(lid);
     strand('upper-orbital-lid', [[-0.24, 0.01, 0], [-0.14, 0.13, 0.14], [0.09, 0.15, 0.14], [0.24, 0.07, 0]], 0.057, skin, eye);
     strand('lower-eyelid', [[-0.23, 0, 0], [-0.12, -0.15, 0.12], [0.1, -0.15, 0.12], [0.23, 0, 0]], 0.042, ridge, eye);
-    strand('brow-bone', [[s * 0.27, 0.8, 0.9], [s * 0.59, 0.99, 0.87], [s * 0.9, 1.03, 0.55], [s * 1.05, 1.27, 0.07]], 0.075, skin);
+    strand('brow-bone', [[s * 0.27, 0.8, 0.9], [s * 0.59, 0.99, 0.87], [s * 0.9, 1.03, 0.55], [s * 1.05, 1.27, 0.07]], 0.075, accent);
     for (let j = 0; j < 4; j++) {
       strand('brow-crease', [[s * (0.3 + j * 0.11), 1.04 + j * 0.025, 0.78 - j * 0.06], [s * (0.4 + j * 0.12), 1.21, 0.66 - j * 0.08], [s * (0.48 + j * 0.12), 1.35, 0.39 - j * 0.05]], 0.011, crease);
     }
     // 鼻孔：**斜缝**而不是圆洞。两个圆洞是猪、圆洞正面看还像鼻环；
     // 龙的鼻孔是向斜上方开的窄缝，外侧有翻起的鼻翼边。
-    const nostril = ellipsoid('nostril-depth', [s * 0.34, 0.19, 1.86], [0.085, 0.036, 0.05], oral);
+    const nostril = ellipsoid('nostril-depth', [s * 0.34, 0.19, 1.84], [0.085, 0.036, 0.05], mucosa);
     nostril.rotation.z = s * 0.55;
     nostril.rotation.x = -0.35;
     strand('nostril-rim', [[s * 0.22, 0.18, 1.95], [s * 0.31, 0.25, 1.93], [s * 0.43, 0.24, 1.87], [s * 0.47, 0.17, 1.83]], 0.024, ridge);
@@ -311,7 +383,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   strand('tongue-groove', [[0, 0.08, 0.5], [0, 0.08, 1.1], [0, 0.055, 1.62]], 0.009, gum, jaw);
   for (const s of [-1, 1]) {
     strand('upper-gum', [[s * 0.36, -0.19, 1.83], [s * 0.48, -0.25, 1.35], [s * 0.48, -0.25, 0.65], [s * 0.48, -0.17, 0.18]], 0.065, gum);
-    strand('upper-lip', [[0, -0.16, 1.99], [s * 0.47, -0.18, 1.79], [s * 0.58, -0.19, 1.02], [s * 0.66, -0.08, 0.29]], 0.06, skin);
+    strand('upper-lip', [[0, -0.16, 1.99], [s * 0.47, -0.18, 1.79], [s * 0.58, -0.19, 1.02], [s * 0.66, -0.08, 0.29]], 0.06, accent);
     strand('lower-gum', [[s * 0.26, -0.06, 1.8], [s * 0.4, 0.0, 1.2], [s * 0.44, 0.06, 0.3]], 0.05, gum, jaw);
     for (let i = 0; i < 9; i++) {
       const z = 1.71 - i * 0.17;
@@ -323,7 +395,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   }
 
   // Thousands of true overlapping scales follow the SDF's normals around the skull.
-  const scaleGeo = scaleGeometry();
+  const scaleGeo = scaleGeometry(completed);
 
   const transforms: THREE.Matrix4[] = [];
   const scaleColors: THREE.Color[] = [];
@@ -348,7 +420,9 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     dummy.updateMatrix();
     transforms.push(dummy.matrix.clone());
     const temple = THREE.MathUtils.smoothstep(Math.abs(p.x), 0.55, 0.94);
-    const c = dragonScalePigment(completed, temple * (p.z < 0.7 ? 0.9 : 0.3), seed);
+    // 头顶/后脑的鳞片压深一档：冠部处在暗面，天然比面颊深
+    const crown = THREE.MathUtils.smoothstep(p.y, 0.55, 1.6) * (1 - THREE.MathUtils.smoothstep(p.z, -0.5, 1.15)) * 0.95;
+    const c = dragonScalePigment(completed, Math.max(temple * (p.z < 0.7 ? 0.9 : 0.3), crown), seed);
     scaleColors.push(c);
   };
   for (let row = 0; row < 24; row++) for (let col = 0; col < 23; col++) {
@@ -381,7 +455,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     dummy.scale.set(0.05 + t * 0.025, 0.075, 0.025);
     dummy.updateMatrix();
     neckScales.setMatrixAt(row * 18 + col, dummy.matrix);
-    neckScales.setColorAt(row * 18 + col, new THREE.Color(palette.scales));
+    neckScales.setColorAt(row * 18 + col, dragonScalePigment(completed, 0.12, row * 18 + col));
   }
   neckScales.castShadow = false;
   neckScales.receiveShadow = true;
@@ -400,36 +474,40 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
       const y = 1.36 - i * 0.083 + Math.sin(i * 4.7) * 0.034;
       const spread = 0.95 + Math.sin(i * 1.73) * 0.2;
       const pts: Point[] = [[s * 0.69, y, -0.3], [s * spread, y - 0.09, -0.64], [s * (spread + 0.17), y + 0.04 + Math.sin(i) * 0.09, -1.03], [s * (spread + 0.13), y + 0.32 + Math.sin(i * 2.7) * 0.2, -1.47 - Math.sin(i) * 0.13]];
-      const lock = strand(`mane-${s}-${i}`, pts, 0.062 + (i % 3) * 0.009, maneMat);
+      const lock = strand(`mane-${s}-${i}`, pts, 0.062 + (i % 3) * 0.009, maneGradient);
+      paintTubeGradient(lock.geometry, 40, 10, new THREE.Color(palette.mane), new THREE.Color(palette.maneLight), new THREE.Color(palette.maneTip));
       maneLocks.push({ obj: lock, phase: i * 0.6 + s });
       for (let j = 0; j < 5; j++) {
         const offset = (j - 2) * 0.022;
         const hair = taperedTube(pts.map(([x, py, z]) => [x + s * 0.018, py + offset, z + 0.065]), 0.009 + (j % 2) * 0.003, 30, 6);
+        paintTubeGradient(hair, 30, 6, new THREE.Color(palette.mane), new THREE.Color(palette.maneLight), new THREE.Color(palette.maneTip));
         hairBatches[j % 2].push(hair);
       }
     }
   }
   hairBatches.forEach((batch, i) => {
-    const positions: number[] = [], normals: number[] = [], indices: number[] = [];
+    const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [];
     for (const geometry of batch) {
       const offset = positions.length / 3;
       positions.push(...Array.from(geometry.getAttribute('position').array));
       normals.push(...Array.from(geometry.getAttribute('normal').array));
+      colors.push(...Array.from(geometry.getAttribute('color').array));
       indices.push(...Array.from(geometry.index!.array).map(index => index + offset));
       geometry.dispose();
     }
     const merged = new THREE.BufferGeometry();
     merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
     merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     merged.setIndex(indices);
-    const hair = mesh(merged, i ? maneMat : maneLight, 'mane-hair-batch');
+    const hair = mesh(merged, maneGradient, 'mane-hair-batch');
     hair.castShadow = false;
     hair.receiveShadow = false;
   });
   for (const s of [-1, 1]) {
     const ear = ellipsoid('ear-cartilage', [s * 0.89, 0.8, -0.37], [0.18, 0.29, 0.12], skin);
     ear.rotation.z = -s * 0.55;
-    const inner = ellipsoid('ear-interior', [s * 0.99, 0.84, -0.24], [0.07, 0.18, 0.03], accent);
+    const inner = ellipsoid('ear-interior', [s * 0.99, 0.84, -0.24], [0.07, 0.18, 0.03], jade);
     inner.rotation.z = -s * 0.55;
     strand('temple-colour-ridge', [[s * 0.88, 0.49, 0.17], [s * 0.94, 0.19, 0.18], [s * 0.84, -0.05, 0.12]], 0.035, accent);
     strand('cheek-fold-highlight', [[s * 0.72, 0.04, 0.54], [s * 0.79, -0.1, 0.42], [s * 0.65, -0.19, 0.32]], 0.02, ridge);
@@ -442,21 +520,56 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   }
 
   const whiskers: { mesh: THREE.Mesh; rest: Float32Array; phase: number; segments: number; sides: number }[] = [];
-  const addWhisker = (name: string, pts: Point[], radius: number, phase: number, parent: THREE.Object3D = head) => {
+  type WhiskerTint = [string, string, string];
+  const addWhisker = (
+    name: string, pts: Point[], radius: number, phase: number,
+    parent: THREE.Object3D = head,
+    tint: WhiskerTint = [palette.mane, palette.maneLight, palette.maneTip]
+  ) => {
     const segments = 56, sides = 7;
     const obj = strand(name, pts, radius, maneLight, parent, segments, sides);
+    paintTubeGradient(obj.geometry, segments, sides, new THREE.Color(tint[0]), new THREE.Color(tint[1]), new THREE.Color(tint[2]));
     obj.frustumCulled = false;
     const attr = obj.geometry.getAttribute('position') as THREE.BufferAttribute;
     attr.setUsage(THREE.DynamicDrawUsage);
     whiskers.push({ mesh: obj, rest: new Float32Array(attr.array), phase, segments, sides });
   };
+  // 三套须色：上须朱红→橙金、中须铜红→金梢、下颌须深红→橙。
+  // 同一张脸上三种红铜梯度，龙须不再是几根一模一样的红管。
+  const whiskerTint: WhiskerTint = [palette.mane, palette.maneLight, palette.maneTip];
+  const copperTint: WhiskerTint = [palette.crest, palette.crestLight, palette.crestTip];
+  const beardTint: WhiskerTint = [palette.mane, palette.crestLight, palette.maneTip];
   for (const s of [-1, 1]) {
     ellipsoid('whisker-follicle', [s * 0.48, -0.08, 1.7], [0.09, 0.075, 0.09], skin);
-    addWhisker(s < 0 ? 'whisker-near' : 'whisker-far', [[s * 0.48, -0.06, 1.72], [s * 1.12, 0.12, 1.85], [s * 1.9, 0.02, 1.57], [s * 2.21, -0.49, 1.27], [s * 2.02, -0.99, 1.04]], 0.034, s === -1 ? 0 : 1.8);
-    addWhisker('whisker-lower', [[s * 0.5, -0.17, 1.57], [s * 1.1, -0.34, 1.72], [s * 1.62, -0.63, 1.53], [s * 1.73, -1.15, 1.22]], 0.019, 3 + s);
+    // 须囊：须根处一圈湿润黏膜褶，龙须是"从肉里长出来"的，不是插进脸颊的红管
+    const whiskerRoot = new THREE.Mesh(new THREE.TorusGeometry(0.058, 0.017, 8, 20), mucosa);
+    whiskerRoot.name = 'whisker-root';
+    whiskerRoot.position.set(s * 0.5, -0.055, 1.735);
+    whiskerRoot.rotation.y = s * 1.15;
+    whiskerRoot.rotation.z = s * 0.25;
+    head.add(whiskerRoot);
+    // 主上须
+    addWhisker(s < 0 ? 'whisker-near' : 'whisker-far', [[s * 0.48, -0.06, 1.72], [s * 1.12, 0.12, 1.85], [s * 1.9, 0.02, 1.57], [s * 2.21, -0.49, 1.27], [s * 2.02, -0.99, 1.04]], 0.034, s === -1 ? 0 : 1.8, head, whiskerTint);
+    // 须梢分岔：主须近梢处再分出两根细丝，末端不再是单根圆头的"红棒"
+    addWhisker('whisker-split-inner', [[s * 1.9, 0.02, 1.57], [s * 2.06, -0.16, 1.44], [s * 2.14, -0.56, 1.24], [s * 2.06, -0.86, 1.12]], 0.011, 1.1 + s, head, whiskerTint);
+    addWhisker('whisker-split-outer', [[s * 2.21, -0.49, 1.27], [s * 2.33, -0.66, 1.15], [s * 2.31, -0.92, 1.03], [s * 2.19, -1.1, 0.97]], 0.009, 2.7 + s, head, copperTint);
+    // 中须：位于上下须之间，更细、偏铜色，正面看有层次
+    addWhisker('whisker-mid', [[s * 0.47, -0.12, 1.63], [s * 1.05, -0.15, 1.79], [s * 1.7, -0.42, 1.6], [s * 1.98, -0.82, 1.3]], 0.013, 2.4 - s, head, copperTint);
+    // 下须
+    addWhisker('whisker-lower', [[s * 0.5, -0.17, 1.57], [s * 1.1, -0.34, 1.72], [s * 1.62, -0.63, 1.53], [s * 1.73, -1.15, 1.22]], 0.019, 3 + s, head, copperTint);
     for (let i = 0; i < 8; i++) {
       const x = s * (0.06 + i * 0.06);
-      addWhisker(`beard-${s}-${i}`, [[x, -0.37, 1.57 - i * 0.07], [x * 1.2, -0.69, 1.6 - i * 0.05], [x * 1.5, -1.12 - 0.12 * Math.sin(i), 1.25 - i * 0.04]], 0.024, i * 0.7, jaw);
+      addWhisker(`beard-${s}-${i}`, [[x, -0.37, 1.57 - i * 0.07], [x * 1.2, -0.69, 1.6 - i * 0.05], [x * 1.5, -1.12 - 0.12 * Math.sin(i), 1.25 - i * 0.04]], 0.024, i * 0.7, jaw, beardTint);
+    }
+    // 眉梢短毛：把眉骨管端收进一撮火焰眉，正面看不到"悬空的管口"
+    for (let j = 0; j < 3; j++) {
+      const tuft = strand('brow-tuft', [
+        [s * (0.98 + j * 0.04), 1.22 + j * 0.02, 0.1 - j * 0.03],
+        [s * (1.1 + j * 0.05), 1.36 + j * 0.04, -0.1 - j * 0.05],
+        [s * (1.12 + j * 0.08), 1.52 + j * 0.03, -0.3 - j * 0.08],
+        [s * (1.06 + j * 0.1), 1.66 + j * 0.01, -0.48 - j * 0.1],
+      ], 0.028 - j * 0.006, maneLight, head, 24, 6);
+      paintTubeGradient(tuft.geometry, 24, 6, new THREE.Color(palette.crest), new THREE.Color(palette.crestLight), new THREE.Color(palette.crestTip));
     }
   }
 
@@ -472,7 +585,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     jaw.rotation.x = 0.075 + Math.sin(seconds * 1.35) * 0.025;
     const blink = seconds % 6.8;
     const closure = blink > 5.9 && blink < 6.12 ? Math.sin((blink - 5.9) / 0.22 * Math.PI) : 0;
-    eyes.forEach(eye => { eye.scale.y = 0.88 * (1 - closure * 0.92); });
+    eyes.forEach(eye => { eye.scale.y = 0.82 * (1 - closure * 0.92); });
     eyelids.forEach(lid => { lid.position.y = 0.22 - closure * 0.19; lid.scale.y = 0.02 + closure * 0.17; });
     maneLocks.forEach(({ obj, phase }) => { obj.rotation.y = Math.sin(seconds * 1.2 + phase) * 0.012; });
     for (const w of whiskers) {

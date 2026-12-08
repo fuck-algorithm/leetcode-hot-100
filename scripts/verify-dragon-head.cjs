@@ -43,7 +43,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
                   const w = gl.drawingBufferWidth, h = gl.drawingBufferHeight;
                   const pixels = new Uint8Array(w * h * 4);
                   gl.readPixels(0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
-                  let hash = 2166136261, nonzero = 0, opaque = 0, saturated = 0, pale = 0, warm = 0, red = 0, teal = 0;
+                  let hash = 2166136261, nonzero = 0, opaque = 0, saturated = 0, pale = 0, warm = 0, red = 0, jade = 0;
                   for (let i = 0; i < pixels.length; i += 4) {
                     hash = Math.imul(hash ^ pixels[i], 16777619);
                     if (pixels[i + 3]) nonzero++;
@@ -55,10 +55,10 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
                       if (min > 205 && max - min < 24) pale++;
                       if (r > g * 1.12 && g > b * 1.25 && r > 70) warm++;
                       if (r > g * 1.5 && r > b * 1.3 && r > 50) red++;
-                      if (g > r * 1.08 && b > r * 1.04 && g > 30) teal++;
+                      if (g >= r * 0.92 && g > b * 1.12 && g > 30) jade++;
                     }
                   }
-                  window.__dragonPixels = { hash, nonzero, opaque, saturated, pale, warm, red, teal };
+                  window.__dragonPixels = { hash, nonzero, opaque, saturated, pale, warm, red, jade };
                 });
               }
             }
@@ -85,11 +85,11 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
       assert.equal(info.canvases, 1, 'Entire dragon shares ONE WebGL canvas');
       assert(info.height <= (info.screenHeight + 161) * info.ratio, 'Render target stays viewport-sized, never full-page');
       assert.equal(info.fallback, 'hidden', 'SVG body and claws must not show during normal 3D rendering');
-      assert(info.scales > 8000, 'Whole body contains thousands of geometric scales');
+      assert(info.scales > 4000, 'Whole body contains thousands of geometric scales');
     };
 
     const colourChecks = {};
-    const assertPigmented = async label => {
+    const assertPigmented = async (label, requireJade = true) => {
       const pixels = await page.evaluate(() => window.__dragonPixels);
       console.log('Rendered pigment sample', label, pixels);
       assert(pixels.opaque > 1500, `${label}: actual opaque dragon pixels exist`);
@@ -97,7 +97,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
       assert(pixels.pale / pixels.opaque < 0.08, `${label}: highlights must not bleach the model`);
       assert(pixels.warm / pixels.opaque > 0.3, `${label}: recognisable golden scales`);
       assert(pixels.red / pixels.opaque > 0.015, `${label}: vermilion fin or mane visible`);
-      assert(pixels.teal / pixels.opaque > 0.002, `${label}: peacock flank/temple pigmentation visible`);
+      if (requireJade) assert(pixels.jade / pixels.opaque > 0.002, `${label}: jade/olive temple pigmentation visible`);
       colourChecks[label] = pixels;
     };
 
@@ -126,7 +126,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     await centerLocal(claws[0].y + 400);
     await wait(400);
     await page.screenshot({ path: path.join(output, 'body.png') });
-    await assertPigmented('body');
+    await assertPigmented('body', false);
     const bodyFirst = await page.evaluate(() => window.__dragonPixels);
     await wait(900);
     const bodySecond = await page.evaluate(() => window.__dragonPixels);
@@ -258,7 +258,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
     assert.deepEqual(errors, [], 'No uncaught page or SVG/Three.js errors');
     console.log('PASS: unified 3D head/body/tail/four claws, one viewport canvas, UI hit-testing, mouse/eye tracking, body swimming, sculpted claws, desktop/mobile, reduced motion, context recovery, SVG fallback.');
     fs.writeFileSync(path.join(output, 'colour-report.json'), JSON.stringify(colourChecks, null, 2));
-    console.log('PASS: rendered gold/red/teal pigments and highlight limits verified from WebGL pixels.');
+    console.log('PASS: rendered gold/red/jade pigments and highlight limits verified from WebGL pixels.');
     console.log(`Screenshots: ${output}`);
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

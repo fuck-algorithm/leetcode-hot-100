@@ -1,0 +1,32 @@
+{
+  "body": {
+    "hash": -1143866863,
+    "nonzero": 66523,
+    "opaque": 63001,
+    "saturated": 62753,
+    "pale": 0,
+    "warm": 62328,
+    "red": 28688,
+    "jade": 166
+  },
+  "desktop-head": {
+    "hash": -480620685,
+    "nonzero": 73849,
+    "opaque": 68438,
+    "saturated": 65652,
+    "pale": 3,
+    "warm": 59046,
+    "red": 36093,
+    "jade": 1504
+  },
+  "mobile-head": {
+    "hash": -531354073,
+    "nonzero": 48976,
+    "opaque": 45023,
+    "saturated": 43708,
+    "pale": 2,
+    "warm": 40486,
+    "red": 22951,
+    "jade": 688
+  }
+}

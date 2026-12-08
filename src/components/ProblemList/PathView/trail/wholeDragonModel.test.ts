@@ -4,16 +4,22 @@ import { dragonPalette } from './dragonPalette';
 import { bodyDisplacement } from './dragonMotion';
 import { animateDragonClaw } from './dragonClawModel';
 
-it('sweeps a real round cylinder with outward normals and taper', () => {
+it('sweeps a tapered elliptical cylinder with outward normals', () => {
   const curve = new THREE.CatmullRomCurve3([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -100, 0), new THREE.Vector3(20, -200, 0)]);
   const geometry = sweptDragonBody(curve, t => 4 + 10 * t, 60);
   const pos = geometry.getAttribute('position'), norm = geometry.getAttribute('normal');
   for (let i = 0; i <= 60; i++) {
     const center = curve.getPointAt(i / 60);
+    const r = 4 + i / 60 * 10;
     for (let j = 0; j < 20; j++) {
       const index = i * 21 + j;
+      const a = j / 20 * Math.PI * 2;
+      // 与 sweptDragonBody 的背腹压扁/侧面鼓起一致：不是正圆，但仍是连续闭合截面
+      const flatten = 1 - 0.16 * Math.max(0, Math.sin(a)) + 0.06 * Math.max(0, -Math.sin(a));
+      const bulge = 1 + 0.04 * Math.cos(a * 2);
+      const expected = r * Math.hypot(Math.cos(a) * bulge, Math.sin(a) * flatten);
       const radial = new THREE.Vector3().fromBufferAttribute(pos, index).sub(center);
-      expect(radial.length()).toBeCloseTo(4 + i / 60 * 10, 3);
+      expect(radial.length()).toBeCloseTo(expected, 3);
       expect(radial.dot(new THREE.Vector3().fromBufferAttribute(norm, index))).toBeGreaterThan(0);
     }
   }

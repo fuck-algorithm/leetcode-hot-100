@@ -1,32 +1,32 @@
 {
   "body": {
-    "hash": -1143866863,
-    "nonzero": 66523,
-    "opaque": 63001,
-    "saturated": 62753,
+    "hash": 888114507,
+    "nonzero": 66556,
+    "opaque": 63044,
+    "saturated": 62610,
     "pale": 0,
-    "warm": 62328,
-    "red": 28688,
-    "jade": 166
+    "warm": 61962,
+    "red": 31903,
+    "jade": 309
   },
   "desktop-head": {
-    "hash": -480620685,
-    "nonzero": 73849,
-    "opaque": 68438,
-    "saturated": 65652,
-    "pale": 3,
-    "warm": 59046,
-    "red": 36093,
-    "jade": 1504
+    "hash": 806012497,
+    "nonzero": 73895,
+    "opaque": 68496,
+    "saturated": 65614,
+    "pale": 2,
+    "warm": 58922,
+    "red": 37303,
+    "jade": 1624
   },
   "mobile-head": {
-    "hash": -531354073,
-    "nonzero": 48976,
-    "opaque": 45023,
-    "saturated": 43708,
+    "hash": -817492901,
+    "nonzero": 48967,
+    "opaque": 44961,
+    "saturated": 43558,
     "pale": 2,
-    "warm": 40486,
-    "red": 22951,
-    "jade": 688
+    "warm": 40349,
+    "red": 24338,
+    "jade": 768
   }
 }

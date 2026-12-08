@@ -50,8 +50,34 @@ require.extensions['.ts'] = original;
       const key = new THREE.DirectionalLight(0xffecd4, 2.7); key.position.set(-600, 900, 1200); scene.add(key);
       const fill = new THREE.DirectionalLight(0xb8d1e7, 0.62); fill.position.set(650, -200, 650); scene.add(fill);
       const rim = new THREE.DirectionalLight(0xffad65, 1.25); rim.position.set(400, 500, -600); scene.add(rim);
+      // 与生产环境（dragonLighting.ts buildEnvironment）同一套暖色摄影棚环境：
+      // 天空暖白、地平线琥珀、地面深褐，再加主光/轮廓光/冷补三个光斑。
       const env = new THREE.Scene();
-      env.add(new THREE.Mesh(new THREE.SphereGeometry(40, 32, 16), new THREE.MeshBasicMaterial({ color: 0xc98a3c, side: THREE.BackSide })));
+      {
+        const R = 40;
+        const sky = new THREE.Mesh(
+          new THREE.SphereGeometry(R, 32, 16),
+          new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true })
+        );
+        const pos = sky.geometry.getAttribute('position');
+        const top = new THREE.Color('#fff3d8'), horizon = new THREE.Color('#c98a3c'), bottom = new THREE.Color('#241608');
+        const colors = [];
+        for (let i = 0; i < pos.count; i++) {
+          const t = THREE.MathUtils.clamp((pos.getY(i) / R + 1) / 2, 0, 1);
+          const c = t > 0.5 ? horizon.clone().lerp(top, (t - 0.5) * 2) : bottom.clone().lerp(horizon, t * 2);
+          colors.push(c.r, c.g, c.b);
+        }
+        sky.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        env.add(sky);
+        const glow = (color, x, y, z, r) => {
+          const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 8), new THREE.MeshBasicMaterial({ color }));
+          m.position.set(x, y, z);
+          env.add(m);
+        };
+        glow(0xfff0c8, -14, 24, 18, 6);
+        glow(0xff8a3a, 16, 6, -20, 7);
+        glow(0x9fc0ff, 20, -6, 12, 8);
+      }
       const pmrem = new THREE.PMREMGenerator(renderer);
       scene.environment = pmrem.fromScene(env, 0.03).texture;
       const root = new THREE.ObjectLoader().parse(data);

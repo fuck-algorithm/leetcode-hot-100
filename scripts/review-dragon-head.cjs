@@ -42,6 +42,29 @@ require.extensions['.ts'] = original;
       scene.add(new THREE.HemisphereLight(0xffeedd, 0x665544, 1.4));
       const key = new THREE.DirectionalLight(0xffe4b5, 3.1); key.position.set(-90, 160, 240); scene.add(key);
       const fill = new THREE.DirectionalLight(0xb7d4ff, 1.2); fill.position.set(220, -40, 120); scene.add(fill);
+      // 与生产 dragonLighting.ts 相同的暖色摄影棚环境贴图（金甲金属反射的来源）。
+      const env = new THREE.Scene();
+      {
+        const R = 40;
+        const sky = new THREE.Mesh(new THREE.SphereGeometry(R, 32, 16), new THREE.MeshBasicMaterial({ side: THREE.BackSide, vertexColors: true }));
+        const pos = sky.geometry.getAttribute('position');
+        const top = new THREE.Color('#fff3d8'), horizon = new THREE.Color('#c98a3c'), bottom = new THREE.Color('#241608');
+        const colors = [];
+        for (let i = 0; i < pos.count; i++) {
+          const t = THREE.MathUtils.clamp((pos.getY(i) / R + 1) / 2, 0, 1);
+          const c = t > 0.5 ? horizon.clone().lerp(top, (t - 0.5) * 2) : bottom.clone().lerp(horizon, t * 2);
+          colors.push(c.r, c.g, c.b);
+        }
+        sky.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+        env.add(sky);
+        const glow = (color, x, y, z, r) => {
+          const m = new THREE.Mesh(new THREE.SphereGeometry(r, 16, 8), new THREE.MeshBasicMaterial({ color }));
+          m.position.set(x, y, z); env.add(m);
+        };
+        glow(0xfff0c8, -14, 24, 18, 6); glow(0xff8a3a, 16, 6, -20, 7); glow(0x9fc0ff, 20, -6, 12, 8);
+      }
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      scene.environment = pmrem.fromScene(env, 0.03).texture;
       const head = new THREE.ObjectLoader().parse(data); scene.add(head);
       const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 2000);
       const target = new THREE.Vector3(0, 0.78, 0.5);

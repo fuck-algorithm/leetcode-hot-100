@@ -63,7 +63,7 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   root.name = 'whole-volumetric-dragon';
   const palette = dragonPalette(completed);
   const skin = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.46, metalness: 0.2, envMapIntensity: 0.7 });
-  const scaleMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.37, metalness: 0.3, side: THREE.DoubleSide, envMapIntensity: 0.95 });
+  const scaleMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.3, metalness: 0.42, side: THREE.DoubleSide, envMapIntensity: 1.0 });
   const belly = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.46, metalness: 0.16, envMapIntensity: 0.75 });
   const finMat = new THREE.MeshStandardMaterial({ color: palette.fin, roughness: 0.54, metalness: 0.14, side: THREE.DoubleSide, envMapIntensity: 0.7 });
   const points: THREE.Vector3[] = [];
@@ -153,8 +153,8 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       const seed = i * perRow + j;
       const hash = Math.sin(seed * 12.9898) * 43758.5453;
       const pick = hash - Math.floor(hash);
-      if (toward < 0.55 && pick < 0.03) tint.lerp(new THREE.Color(palette.jade), 0.24);
-      else if (pick > 0.98) tint.lerp(new THREE.Color(palette.highlight), 0.2);
+      if (toward < 0.55 && pick < 0.06) tint.lerp(new THREE.Color(palette.jade), 0.26);
+      else if (pick > 0.96) tint.lerp(new THREE.Color(palette.highlight), 0.24);
       scales.setColorAt(i * perRow + j, tint);
     }
     // 腹甲：围绕身体正前方下缘的一排弧形横板，像真龙的"腹鳞"。
@@ -200,7 +200,17 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     for (const dz of [-0.9, 0.9]) for (const edge of [0, 1]) {
       const across = radius - 0.5 + edge * h;
       finPositions.push(p.x + back.x * across, p.y + back.y * across, p.z + dz);
-      const pigment = new THREE.Color(edge ? palette.finTip : palette.fin);
+      // 背鳍三段色：根部深琥珀（鳍膜），中段橙金，鳍尖亮金——
+      // 高浪处的鳍尖再往「火焰鬃」的橙梢偏一档，背脊线上有明暗起伏，
+      // 不再是一条均匀的琥珀色锯齿带。
+      let pigment: THREE.Color;
+      if (!edge) pigment = new THREE.Color(palette.fin);
+      else {
+        pigment = new THREE.Color(palette.finTip)
+          .lerp(new THREE.Color(palette.crestLight), wave * 0.35)
+          .lerp(new THREE.Color(palette.crestTip), Math.max(0, wave - 0.55) * 0.5);
+      }
+      if (dz > 0) pigment.multiplyScalar(0.94);   // 背面一片略暗，有厚度感
       finColors.push(pigment.r, pigment.g, pigment.b);
     }
   }

@@ -161,8 +161,14 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   const accent = material(palette.flank, 0.48, 0.15);
   const jade = material(palette.jade, 0.45, 0.08);
   const oral = material(palette.oral, 0.86, 0);
-  // 鼻孔内壁是湿润黏膜，不是两个黑洞
+  // 鼻孔内壁是湿润黏膜，不是两个黑洞；但要足够暗，否则在金色吻部上像第二对眼睛
   const mucosa = material(palette.mucosa, 0.34, 0);
+  const nostrilDepth = new THREE.MeshStandardMaterial({
+    // 洞口内壁是骨腔的暗面，只留一点点暖调，绝不能是粉色的"第二个眼球"
+    color: new THREE.Color(palette.dark).lerp(new THREE.Color(palette.mucosa), 0.16),
+    roughness: 0.72, metalness: 0,
+  });
+  materials.push(nostrilDepth);
   const gum = material(palette.gum, 0.42, 0);
   const tongueMat = material(palette.tongue, 0.36, 0);
   const eyeWhite = material(palette.sclera, 0.3, 0.02);
@@ -331,10 +337,12 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     }
     // 鼻孔：**斜缝**而不是圆洞。两个圆洞是猪、圆洞正面看还像鼻环；
     // 龙的鼻孔是向斜上方开的窄缝，外侧有翻起的鼻翼边。
-    const nostril = ellipsoid('nostril-depth', [s * 0.34, 0.19, 1.84], [0.085, 0.036, 0.05], mucosa);
-    nostril.rotation.z = s * 0.55;
-    nostril.rotation.x = -0.35;
-    strand('nostril-rim', [[s * 0.22, 0.18, 1.95], [s * 0.31, 0.25, 1.93], [s * 0.43, 0.24, 1.87], [s * 0.47, 0.17, 1.83]], 0.024, ridge);
+    // 内壁要暗且缩进骨面里：亮色椭圆坑在金色吻部上会读成另一对小眼睛。
+    const nostril = ellipsoid('nostril-depth', [s * 0.345, 0.2, 1.805], [0.05, 0.017, 0.06], nostrilDepth);
+    nostril.rotation.z = s * 0.72;
+    nostril.rotation.x = -0.45;
+    // 鼻翼边：与皮肤同色的窄褶，只在洞沿外翻一圈，不highlight成"眼圈"
+    strand('nostril-rim', [[s * 0.24, 0.17, 1.94], [s * 0.31, 0.236, 1.915], [s * 0.415, 0.232, 1.875], [s * 0.45, 0.18, 1.845]], 0.016, skin);
     // 鼻脊（只画一次，放在 s=-1 分支外）
     for (let j = 0; j < 3; j++) {
       strand('muzzle-wrinkle', [[s * (0.27 + j * 0.1), 0.16, 1.52 - j * 0.12], [s * (0.35 + j * 0.1), 0.23, 1.49 - j * 0.12], [s * (0.4 + j * 0.1), 0.24, 1.38 - j * 0.12]], 0.012, crease);
@@ -477,8 +485,14 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
       const spread = 0.95 + Math.sin(i * 1.73) * 0.2;
       const pts: Point[] = [[s * 0.69, y, -0.3], [s * spread, y - 0.09, -0.64], [s * (spread + 0.17), y + 0.04 + Math.sin(i) * 0.09, -1.03], [s * (spread + 0.13), y + 0.32 + Math.sin(i * 2.7) * 0.2, -1.47 - Math.sin(i) * 0.13]];
       const lock = strand(`mane-${s}-${i}`, pts, 0.062 + (i % 3) * 0.009, maneGradient);
+      // 鬃毛三层渐变：发根深朱红 → 中段橙红 → 发梢金；
+      // 再加一条沿长度跑的金色高光细丝（头发反光），整把鬃毛有光泽层次。
       paintTubeGradient(lock.geometry, 40, 10, new THREE.Color(palette.mane), new THREE.Color(palette.maneLight), new THREE.Color(palette.maneTip));
       maneLocks.push({ obj: lock, phase: i * 0.6 + s });
+      // 每束鬃毛加一根沿上缘跑的金色高光丝，像被光照亮的发丝
+      const glint = taperedTube(pts.map(([x, py, z]) => [x + s * 0.006, py + 0.052, z + 0.02]), 0.007, 30, 5);
+      paintTubeGradient(glint, 30, 5, new THREE.Color(palette.maneLight), new THREE.Color(palette.maneTip), new THREE.Color(palette.highlight));
+      hairBatches[0].push(glint);
       for (let j = 0; j < 5; j++) {
         const offset = (j - 2) * 0.022;
         const hair = taperedTube(pts.map(([x, py, z]) => [x + s * 0.018, py + offset, z + 0.065]), 0.009 + (j % 2) * 0.003, 30, 6);
@@ -572,47 +586,6 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
         [s * (1.06 + j * 0.1), 1.66 + j * 0.01, -0.48 - j * 0.1],
       ], 0.028 - j * 0.006, maneLight, head, 24, 6);
       paintTubeGradient(tuft.geometry, 24, 6, new THREE.Color(palette.crest), new THREE.Color(palette.crestLight), new THREE.Color(palette.crestTip));
-    }
-  }
-
-  // ── 云纹浮雕 ──
-  // 中华龙的"云纹"是贴着头面起伏的浮白曲线，不是贴花。
-  // 做法：从颊侧向颅顶抛线、沿 SDF 表面一步步推进（与鳞片同一投射思路），
-  // 把轨迹点串成细管——云纹因此永远贴着骨面，不会浮空。
-  {
-    const cloudMat = material(palette.cloud, 0.42, 0.06);
-    cloudMat.envMapIntensity = 0.55;
-    const traceCloud = (name: string, start: THREE.Vector3, dir: THREE.Vector3, steps: number, radius: number) => {
-      const hit: THREE.Vector3[] = [];
-      const p = start.clone();
-      for (let i = 0; i < steps; i++) {
-        // 沿方向推进到表面
-        let advanced = false;
-        for (let k = 0; k < 60; k++) {
-          const d = dragonSkullField(p.x, p.y, p.z);
-          if (d < 0.002) { advanced = true; break; }
-          p.addScaledVector(dir, Math.max(0.004, d * 0.6));
-        }
-        if (!advanced) break;
-        hit.push(p.clone().addScaledVector(fieldNormal(dragonSkullField, p), 0.008));
-        // 每步方向都贴表面切向：朝指定方向转约 0.22 弧度，走出一条卷云弧线
-        const angle = 0.22;
-        dir.applyAxisAngle(new THREE.Vector3(0, 0, 1), angle);
-        dir.y += 0.06;
-        dir.normalize();
-      }
-      if (hit.length < 4) return;
-      // 细管沿轨迹：节流采样，避免几何过重
-      const pts = hit.filter((_, i) => i % 2 === 0).concat([hit[hit.length - 1]]);
-      strand(name, pts.map(v => [v.x, v.y, v.z] as Point), radius, cloudMat, head, 16, 6);
-    };
-    for (const s of [-1, 1]) {
-      for (let i = 0; i < 3; i++) {
-        traceCloud('cloud-scroll', new THREE.Vector3(s * (0.66 + i * 0.07), 0.36 + i * 0.2, 0.82 - i * 0.06),
-          new THREE.Vector3(-s * 0.7, 0.55, -0.45).normalize(), 15, 0.011);
-      }
-      traceCloud('cloud-horn-mantle', new THREE.Vector3(s * 1.02, 1.16, -0.2),
-        new THREE.Vector3(-s * 0.85, 0.45, 0.3).normalize(), 18, 0.013);
     }
   }
 

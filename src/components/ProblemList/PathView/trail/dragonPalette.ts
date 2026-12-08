@@ -139,7 +139,7 @@ export function dragonBodySkinPigment(completed: boolean, toward: number, along:
  * 龙身鳞的差异应该只在明度上微振，色相沿体表连续过渡：
  * 背脊深琥珀 → 侧腹赤铜 → 腹面浅金。
  */
-export function dragonBodyScalePigment(completed: boolean, toward: number, seed: number) {
+export function dragonBodyScalePigment(completed: boolean, toward: number, seed: number, along = 1) {
   const p = dragonPalette(completed);
   // toward: 0 = 背脊, 1 = 腹面
   const t = THREE.MathUtils.clamp(toward, 0, 1);
@@ -147,6 +147,13 @@ export function dragonBodyScalePigment(completed: boolean, toward: number, seed:
   // 否则深底鳞 + 浅缝 = 一串骨节。
   const base = new THREE.Color(p.scales).lerp(new THREE.Color(p.skinDeep), 0.52 - 0.4 * t);
   base.lerp(new THREE.Color(p.scalesLight), 0.06 + 0.3 * t);
+  // 靠近尾梢（along 小）整体提亮、向奶油金偏：尾段鳞甲比躯干浅一档，
+  // 整条龙从尾到颈有自然的明度渐变，不是同一条色带铺到底。
+  const tip = Math.pow(Math.max(0, 1 - along), 2.2);
+  if (tip > 0) base.lerp(new THREE.Color(p.bellyLight), tip * 0.3);
+  // 背脊中线一排脊鳞再压一档暗金并偏暖，让背脊有"中轴"
+  const ridge = Math.pow(Math.max(0, 1 - t * 6), 2);
+  if (ridge > 0) base.lerp(new THREE.Color(p.crest), ridge * 0.22);
   // 只做很轻的明度呼吸，避免高频斑点
   base.multiplyScalar(0.94 + 0.06 * Math.sin(seed * 1.7 + seed * 0.13));
   return base;
@@ -158,16 +165,19 @@ export function dragonScalePigment(completed: boolean, flankWeight: number, seed
   const weight = THREE.MathUtils.clamp(flankWeight, 0, 1);
   const variation = 0.5 + 0.5 * Math.sin(seed * 2.39996);
   const variation2 = 0.5 + 0.5 * Math.sin(seed * 1.117 + 1.7);
-  const base = new THREE.Color(p.scales).lerp(new THREE.Color(p.scalesLight), 0.12 + variation * 0.42);
+  const base = new THREE.Color(p.scales).lerp(new THREE.Color(p.scalesLight), 0.1 + variation * 0.5);
   // 侧腹/冠部只**压暗偏红一档**，不换色相：换色相就成了花纹蛇
-  base.lerp(new THREE.Color(p.flank), weight * (0.38 + variation2 * 0.22));
-  base.lerp(new THREE.Color(p.skinDeep), weight * 0.22);
-  // 少量鳞片带一点玉青包浆、个别鳞片偏赤金，形成金/铜/玉的碎色而不成条纹
-  if (variation2 > 0.78) base.lerp(new THREE.Color(p.jade), 0.2);
-  else if (variation2 < 0.1) base.lerp(new THREE.Color(p.mane), 0.1);
+  base.lerp(new THREE.Color(p.flank), weight * (0.4 + variation2 * 0.24));
+  base.lerp(new THREE.Color(p.skinDeep), weight * 0.24);
+  // 少量鳞片带一点玉青包浆、个别鳞片偏赤金，形成金/铜/玉的碎色而不成条纹。
+  // 玉青/赤金的权重比之前再提一档：头部近看才有"金甲上嵌玉、嵌赤铜"的层次。
+  if (variation2 > 0.72) base.lerp(new THREE.Color(p.jade), 0.26);
+  else if (variation2 < 0.14) base.lerp(new THREE.Color(p.mane), 0.14);
+  // 高光鳞：极少数鳞片边缘浮出一点亮金，打破整片同色的平淡
+  if (variation > 0.93 && weight < 0.5) base.lerp(new THREE.Color(p.highlight), 0.18);
   // 每片鳞的色相轻微游移（琥珀 ↔ 橄榄金），比纯明度变化更像真鳞
-  base.offsetHSL((variation2 - 0.5) * 0.03, 0, 0);
-  return base.multiplyScalar(0.86 + variation * 0.24);
+  base.offsetHSL((variation2 - 0.5) * 0.032, 0, 0);
+  return base.multiplyScalar(0.84 + variation * 0.28);
 }
 
 /**

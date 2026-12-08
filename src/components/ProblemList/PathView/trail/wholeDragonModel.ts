@@ -23,8 +23,11 @@ export function sweptDragonBody(
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const palette = dragonPalette(completed);
   const dorsal = new THREE.Color(palette.skinDeep);
-  const belly = new THREE.Color(palette.skinLight);
+  // 腹面不再是接近白的奶油色：亮到发白会在镜头正对的那一长条上读成
+  // 一条"塑料腹带"，并且和龙头的深金色断成两截。改用暖蜂蜜金。
+  const belly = new THREE.Color(palette.skinMuzzle);
   const flank = new THREE.Color(palette.flank);
+  const headGold = new THREE.Color(palette.skin);
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const p = curve.getPointAt(t), tangent = curve.getTangentAt(t);
@@ -37,11 +40,14 @@ export function sweptDragonBody(
       const flatten = 1 - 0.16 * Math.max(0, Math.sin(a)) + 0.06 * Math.max(0, -Math.sin(a));
       const bulge = 1 + 0.04 * Math.cos(a * 2);
       positions.push(p.x + side.x * Math.cos(a) * r * bulge, p.y + side.y * Math.cos(a) * r * bulge, p.z + Math.sin(a) * r * flatten);
-      // +Z 朝镜头一侧是腹部（浅奶油金），-Z 是背脊（深琥珀），
+      // +Z 朝镜头一侧是腹部（暖蜂蜜金），-Z 是背脊（深琥珀），
       // 侧面是赤铜过渡。有了这层顶点色，鳞缝里露出的皮肤不再是一片死金。
       const toward = (Math.sin(a) + 1) / 2;
-      const c = dorsal.clone().lerp(belly, 0.1 + toward * 0.78);
+      const c = dorsal.clone().lerp(belly, 0.08 + toward * 0.72);
       c.lerp(flank, Math.abs(Math.cos(a)) * 0.22);
+      // 靠近颈根（t → 1）皮肤向龙头的深金色过渡，避免"奶油脖子 + 金脸"的接缝
+      const neckBlend = THREE.MathUtils.smoothstep(t, 0.8, 1);
+      c.lerp(headGold, neckBlend * 0.42);
       colors.push(c.r, c.g, c.b);
     }
   }
@@ -146,7 +152,7 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       scales.setMatrixAt(i * perRow + j, dummy.matrix);
       // 色带位置用鳞片所在截面的 toward（a=π/2 为腹面，a=-π/2 为背脊）
       const toward = (Math.sin(angle) + 1) / 2;
-      const tint = dragonBodyScalePigment(completed, toward, i * perRow + j);
+      const tint = dragonBodyScalePigment(completed, toward, i * perRow + j, t);
       // 稀疏点缀：极少数背侧鳞片泛一点玉青/亮金，像老龙的包浆。
       // 用散列挑选而不是周期取模，落点不成条纹；比例控制在 3%/2% 以内，
       // 远看仍是一条连续金鳞，近看才有零星的玉与高光。
@@ -164,12 +170,18 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const plateY = new THREE.Vector3().crossVectors(normal, plateX).normalize();
     dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(plateX, plateY, normal));
     dummy.rotateZ(Math.PI / 2);
-    // 横向铺满腹面、纵向只有一条窄带：腹鳞是横板，不是圆斑
-    dummy.scale.set(r * 0.62, r * 0.5, 0.9);
+    // 横向铺满腹面、纵向几乎相连：腹鳞是**宽横板**，一节压一节，
+    // 读成一条连续的奶油色腹甲，而不是一排间距很大的横档。
+    dummy.scale.set(r * 0.92, r * 0.78, 0.9);
     dummy.updateMatrix();
     plates.setMatrixAt(i, dummy.matrix);
-    plates.setColorAt(i, new THREE.Color(palette.belly).lerp(new THREE.Color(palette.bellyLight), 0.28 + 0.22 * Math.sin(i * 0.7))
-      .lerp(new THREE.Color(palette.highlight), 0.1));
+    // 腹甲配色：中央亮、两侧收暗，向尾部渐浅，与背侧金鳞形成明确分区。
+    const plateLight = new THREE.Color(palette.bellyLight).lerp(new THREE.Color(palette.skinThroat), 0.35);
+    const plateDeep = new THREE.Color(palette.belly).lerp(new THREE.Color(palette.flank), 0.2);
+    plates.setColorAt(i, plateDeep.clone()
+      .lerp(plateLight, 0.42 + 0.22 * Math.sin(i * 0.7))
+      .lerp(new THREE.Color(palette.highlight), 0.06)
+      .multiplyScalar(0.97 + 0.05 * Math.sin(i * 2.1)));
   }
   scaleMaterial.color.set('#ffffff');
   belly.color.set('#ffffff');

@@ -113,11 +113,11 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   body.receiveShadow = true;
   root.add(body);
   // 鳞片密度：之前每 6.2px 一排、每排 12 列，结果是满身细密条纹（像蛇皮）。
-  // 现在一排间隔 ~9px、每排 13 片，只贴在**背侧 2/3 圈**，
-  // 腹部留给腹甲——这样鳞片才是一枚枚"片"，而不是连续条纹。
+  // 现在每 4.6px 一排、每排 19 片，紧密铺满背侧约 3/4 圈，
+  // 腹部留给腹甲——密到相邻鳞片互相搭接，皮肤根本露不出来。
   const scaleGeo = scaleGeometry(completed);
-  const rows = Math.ceil(length / 9);
-  const perRow = 13;
+  const rows = Math.ceil(length / 4.6);
+  const perRow = 19;
   // 每排额外 6 枚腹侧边鳞（每侧 3 枚），盖住腹甲与背侧鳞的接缝
   const lateralPerRow = 6;
   const lateralBase = (rows + 1) * perRow;
@@ -142,15 +142,17 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const r = radiusAt(t);
     for (let j = 0; j < perRow; j++) {
       // 只覆盖背侧约 3/4 圈（角度从 -0.66π 到 +0.66π），腹侧留给腹甲
-      const angle = (-0.66 + (j / (perRow - 1)) * 1.32) * Math.PI + ((i % 2) ? 0.06 : -0.06);
+      const angle = (-0.66 + (j / (perRow - 1)) * 1.32) * Math.PI + ((i % 2) ? 0.035 : -0.035);
       const normal = side.clone().multiplyScalar(Math.cos(angle)).addScaledVector(posZ, Math.sin(angle));
       dummy.position.copy(surfaceAt(p, side, angle, r)).addScaledVector(normal, 0.02);
       // Y axis points along spine; Z along the radial normal (no Frenet flips).
       const xAxis = new THREE.Vector3().crossVectors(tangent, normal).normalize();
       const yAxis = new THREE.Vector3().crossVectors(normal, xAxis).normalize();
       dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, normal));
-      // 一枚鳞：横向略宽、纵向沿脊线拉长，弧面像"瓦"一样层层压叠
-      dummy.scale.set(Math.max(0.24, r * 0.72), 4.0, 2.4);
+      // 一枚鳞：横向略宽，纵向沿脊线**短**一点（鳞是"片"不是"刺"）；
+      // 纵向长度超过排距（4.6px）形成搭接，但厚度压到 0.35——
+      // 原 2.4 的厚度会让每枚鳞翻起成一个高耸的斜面，整片身体就满是尖刺阴影。
+      dummy.scale.set(Math.max(0.34, r * 0.6), 5.6, 0.35);
       dummy.updateMatrix();
       scales.setMatrixAt(i * perRow + j, dummy.matrix);
       // 色带位置用鳞片所在截面的 toward（a=π/2 为腹面，a=-π/2 为背脊）
@@ -383,36 +385,65 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     root.add(stem);
   }
 
-  // Four legs, not a hand stuck on every route segment. Each pair sits near nodes
-  // but below the clickable label, with the shoulder embedded in the body.
+  // 四条腿：两对，每对左右各一，左右腿共享同一截面点。
+  //
+  // 旧实现的方向是错的：肢体局部 +X 是手臂方向，但代码只给 rotation.z 一个
+  // ±0.28 的微调，于是左右两侧爪子都朝世界 +X 伸，再靠 scale.x = -1 镜像；
+  // 镜像把另一侧翻成"手背朝下、爪尖朝上"。位置也错：同一对腿给了
+  // t=0.28 与 0.33（整条曲线 0.05 ≈ 300px），左右腿跑到不同高度。
+  //
+  // 现行做法：对每对腿取一个身体截面点 p 和该处的侧向法线 side，
+  // 1) 肩点沿 side 外移到体表外侧（±r*1.5），保证肢体在轮廓外；
+  // 2) 局部 +X 对齐"侧向 + 向下 + 朝观众"的 outward 方向；
+  // 3) 局部 +Z 固定为世界 +Z（掌面朝观众），四条腿的手型一致，不用镜像。
   const legs: THREE.Group[] = [];
   const nodePositions = layout.paths.map(d => {
     const p = samplePathPoints(d, 12)[0];
     return new THREE.Vector3(p.x, -p.y, 0);
   });
+  const DOWN = new THREE.Vector3(0, -1, 0);     // 屏幕下方（模型 -y）
+  const UP = new THREE.Vector3(0, 1, 0);        // 屏幕上方
+  const TOWARD = new THREE.Vector3(0, 0, 1);    // 朝观众
   for (let i = 0; i < 4; i++) {
-    let t = [0.28, 0.33, 0.7, 0.76][i];
-    // Move shoulders away from route buttons/labels instead of hiding arms below UI.
+    const pairT = i < 2 ? 0.30 : 0.72;           // 前对 / 后对
+    const sign = i % 2 ? -1 : 1;                 // 左 / 右
+    const foreHind = i < 2 ? 1 : -1;             // 前肢略朝头，后肢略朝尾
+    let t = pairT;
+    // 避让节点：按"对"整体平移，两腿始终共享同一截面。
     for (let attempt = 0; attempt < 24; attempt++) {
       const candidate = curve.getPointAt(t);
       if (nodePositions.every(node => candidate.distanceTo(node) > 100)) break;
       t += 0.003;
     }
     const p = curve.getPointAt(t);
-    const sign = i % 2 ? -1 : 1;
+    const tangent = curve.getTangentAt(t);
+    const side = new THREE.Vector3(-tangent.y, tangent.x, 0).normalize();
+    const r = radiusAt(t);
     const leg = createDragonLimb(completed);
-    // 肩部要**嵌进**身体：之前把肩膀放在轴线外侧 r*0.55 处，
-    // 手臂像贴上去的玩具胳膊，肩球完全露在形体外面。
-    // 现在肩膀中心沿身体法线内收半个半径，再用四肢的胖肩球包住这一节。
-    leg.position.copy(p);
-    const radial = new THREE.Vector3(-curve.getTangentAt(t).y, curve.getTangentAt(t).x, 0).normalize();
-    leg.position.addScaledVector(radial, sign * radiusAt(t) * 0.18);
-    leg.position.z += 4;
-    // 让臂根更靠近体表、朝向斜下方：前肢与后肢用不同姿态，四只爪子才不会像四根相同的图钉。
-    leg.rotation.z = sign * (-0.28 + (i < 2 ? 0.06 : -0.1));
-    leg.rotation.y = sign * 0.12 * (i < 2 ? 1 : -1);
+    // 手臂伸展方向：侧向为主（1.55），略向下（0.46）、略朝头/尾（0.3），
+    // 再带 0.3 朝向观众——像爬行动物那样向外下方撑开，而不是贴在体侧。
+    const outward = side.clone().multiplyScalar(sign * 1.55)
+      .addScaledVector(DOWN, 0.46)
+      .addScaledVector(tangent, foreHind * 0.3)
+      .addScaledVector(TOWARD, 0.3)
+      .normalize();
+    // 肩点：体表外侧 r*1.5，再沿 outward 退 10px，让肩球正好压在体表上。
+    leg.position.copy(p).addScaledVector(side, sign * r * 1.5).addScaledVector(outward, -10);
+    leg.position.z += 3;
+    // 基向量约束：局部 -Y 是**手指方向**（爪尖朝屏幕下），局部 +Y 取屏幕上方；
+    // 局部 +X 是手臂方向；+Z 是掌面法线。用 x×y 补 Z 轴：
+    //   右手（sign=+1）算出的 +Z 朝观众，直接用；
+    //   左手（sign=-1）算出的 +Z 朝背面，于是给 scale.z = -1 镜像——
+    //   左手本来就是右手的镜像，这样两只手的爪尖都朝下、掌面都朝观众。
+    let yAxis = UP.clone().addScaledVector(outward, -UP.dot(outward));
+    if (yAxis.lengthSq() < 0.05) yAxis.set(0, 0, 1);
+    yAxis.normalize();
+    const xAxis = outward.clone();
+    const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
+    leg.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
     const scale = layout.width < 560 ? 0.86 : 1.16;
-    leg.scale.set(sign * scale, scale, scale);
+    if (sign < 0) leg.scale.set(scale, scale, -scale);   // 左手 = 右手镜像
+    else leg.scale.setScalar(scale);
     root.add(leg);
     legs.push(leg);
   }

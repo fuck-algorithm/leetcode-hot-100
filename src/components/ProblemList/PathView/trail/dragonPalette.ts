@@ -143,10 +143,12 @@ export function dragonBodyScalePigment(completed: boolean, toward: number, seed:
   const p = dragonPalette(completed);
   // toward: 0 = 背脊, 1 = 腹面
   const t = THREE.MathUtils.clamp(toward, 0, 1);
-  // 整条色带都压在金色区间里：最深处只是暗金，不落到近黑的深褐，
-  // 否则深底鳞 + 浅缝 = 一串骨节。
-  const base = new THREE.Color(p.scales).lerp(new THREE.Color(p.skinDeep), 0.52 - 0.4 * t);
-  base.lerp(new THREE.Color(p.scalesLight), 0.06 + 0.3 * t);
+  // 鳞缝底下的皮肤：之前背脊把 skinDeep 直接压到腹面上，鳞与鳞之间的
+  // 缝隙是一条条深褐沟——远看就是"脊椎骨/蜈蚣节"。现在缝底色统一抬到
+  // 暗金一档，最深只比鳞片暗一点点，读成"鳞片叠在金色底皮上"。
+  const seam = new THREE.Color(p.scales).lerp(new THREE.Color(p.skinDeep), 0.5);
+  const base = seam.clone().lerp(new THREE.Color(p.flank), 0.12 + (1 - t) * 0.18);
+  base.lerp(new THREE.Color(p.scalesLight), 0.12 + 0.28 * t);
   // 靠近尾梢（along 小）整体提亮、向奶油金偏：尾段鳞甲比躯干浅一档，
   // 整条龙从尾到颈有自然的明度渐变，不是同一条色带铺到底。
   const tip = Math.pow(Math.max(0, 1 - along), 2.2);
@@ -190,8 +192,10 @@ export function dragonScaleVertexColor(completed: boolean, ring: number) {
   // ring: 0 = 鳞心, 1..3 = 由内到外的环
   const edge = THREE.MathUtils.clamp(ring / 3, 0, 1);
   const c = new THREE.Color('#ffffff');
-  c.lerp(new THREE.Color(p.scaleEdge), 0.14 + edge * 0.52);
-  // 边缘稍微偏褐，避免灰色死板
-  c.multiplyScalar(1.02 - edge * 0.14);
+  // 鳞缘压暗要**克制**：之前 0.14 + edge*0.52 到最外圈会压掉近一半亮度，
+  // 一片片叠起来后整体读成深褐铠甲、缝隙全黑，远看像蜈蚣节。
+  // 现在只压 0.5 档：鳞心亮、鳞缘略收，仍能看出瓦片边界，但不成黑缝。
+  c.lerp(new THREE.Color(p.scaleEdge), 0.06 + edge * 0.3);
+  c.multiplyScalar(1.01 - edge * 0.06);
   return c;
 }

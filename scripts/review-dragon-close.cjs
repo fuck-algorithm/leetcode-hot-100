@@ -15,7 +15,7 @@ const model = createWholeDragonModel({
   width,
   paths: ['M 330 120 C 470 260 190 420 330 560', 'M 330 560 C 500 720 210 860 350 1020', 'M 350 1020 C 460 1120 250 1180 330 1260'],
   head: { x: 340, y: 1360, size: 420 },
-}, false);
+}, !!process.env.DRAGON_COMPLETED);
 model.root.traverse(obj => {
   if (obj instanceof THREE.Mesh && obj.geometry && obj.geometry.type !== 'BufferGeometry') {
     obj.geometry = new THREE.BufferGeometry().copy(obj.geometry);

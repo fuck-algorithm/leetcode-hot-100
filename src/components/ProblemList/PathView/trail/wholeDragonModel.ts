@@ -118,7 +118,10 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   const scaleGeo = scaleGeometry(completed);
   const rows = Math.ceil(length / 9);
   const perRow = 13;
-  const scales = new THREE.InstancedMesh(scaleGeo, scaleMaterial, (rows + 1) * perRow);
+  // 每排额外 6 枚腹侧边鳞（每侧 3 枚），盖住腹甲与背侧鳞的接缝
+  const lateralPerRow = 6;
+  const lateralBase = (rows + 1) * perRow;
+  const scales = new THREE.InstancedMesh(scaleGeo, scaleMaterial, (rows + 1) * (perRow + lateralPerRow));
   scales.name = 'body-geometric-scales';
   // 腹甲：用同一片"瓦"几何放大成腹鳞板，而不是一排压扁的球——
   // 球板在侧面看是椭圆贴片，才会读成"骷髅肋骨"。
@@ -163,6 +166,27 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       else if (pick > 0.96) tint.lerp(new THREE.Color(palette.highlight), 0.24);
       scales.setColorAt(i * perRow + j, tint);
     }
+    // 腹侧边鳞（lateral scutes）：在腹甲与背侧鳞之间各压出一条小鳞带，
+    // 专门盖住两者接缝处露出的深色皮肤；向腹部渐变为浅金，读成"腹甲包边"。
+    for (const sgn of [-1, 1]) {
+      for (let k = 0; k < 3; k++) {
+        const angle = sgn * (0.28 - k * 0.055) * Math.PI + (i % 2 ? 0.03 : -0.03);
+        const normal = side.clone().multiplyScalar(Math.cos(angle)).addScaledVector(posZ, Math.sin(angle));
+        dummy.position.copy(surfaceAt(p, side, angle, r)).addScaledVector(normal, 0.014);
+        const xAxis = new THREE.Vector3().crossVectors(tangent, normal).normalize();
+        const yAxis = new THREE.Vector3().crossVectors(normal, xAxis).normalize();
+        dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, normal));
+        dummy.scale.set(Math.max(0.22, r * 0.5), 3.2, 2.0);
+        dummy.updateMatrix();
+        // 每排 6 枚：紧跟在主鳞块之后（见 InstancedMesh 容量分配）
+        const lateralIndex = lateralBase + i * lateralPerRow + (sgn > 0 ? 3 : 0) + k;
+        scales.setMatrixAt(lateralIndex, dummy.matrix);
+        const lateralTint = new THREE.Color(palette.scales)
+          .lerp(new THREE.Color(palette.bellyLight), 0.45 - k * 0.1)
+          .multiplyScalar(0.93 + 0.07 * Math.sin(i * 1.9 + k));
+        scales.setColorAt(lateralIndex, lateralTint);
+      }
+    }
     // 腹甲：围绕身体正前方下缘的一排弧形横板，像真龙的"腹鳞"。
     const normal = side.clone().multiplyScalar(-0.28).addScaledVector(posZ, 0.9598).normalize();
     dummy.position.copy(surfaceAt(p, side, Math.atan2(0.9598, -0.28), r * 0.97));
@@ -172,16 +196,18 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     dummy.rotateZ(Math.PI / 2);
     // 横向铺满腹面、纵向几乎相连：腹鳞是**宽横板**，一节压一节，
     // 读成一条连续的奶油色腹甲，而不是一排间距很大的横档。
-    dummy.scale.set(r * 0.92, r * 0.78, 0.9);
+    // 宽度必须盖住鳞片未覆盖的腹面缺口带（约 ±28°），否则中间会露出一条皮肤缝。
+    dummy.scale.set(r * 1.18, r * 0.62, 0.9);
     dummy.updateMatrix();
     plates.setMatrixAt(i, dummy.matrix);
     // 腹甲配色：中央亮、两侧收暗，向尾部渐浅，与背侧金鳞形成明确分区。
-    const plateLight = new THREE.Color(palette.bellyLight).lerp(new THREE.Color(palette.skinThroat), 0.35);
-    const plateDeep = new THREE.Color(palette.belly).lerp(new THREE.Color(palette.flank), 0.2);
+    // 明度压一档（不再接近奶白），免得腹面成为一条高亮白带。
+    const plateLight = new THREE.Color(palette.bellyLight).lerp(new THREE.Color(palette.skinThroat), 0.5);
+    const plateDeep = new THREE.Color(palette.belly).lerp(new THREE.Color(palette.flank), 0.3);
     plates.setColorAt(i, plateDeep.clone()
-      .lerp(plateLight, 0.42 + 0.22 * Math.sin(i * 0.7))
-      .lerp(new THREE.Color(palette.highlight), 0.06)
-      .multiplyScalar(0.97 + 0.05 * Math.sin(i * 2.1)));
+      .lerp(plateLight, 0.3 + 0.16 * Math.sin(i * 0.7))
+      .lerp(new THREE.Color(palette.highlight), 0.05)
+      .multiplyScalar(0.95 + 0.05 * Math.sin(i * 2.1)));
   }
   scaleMaterial.color.set('#ffffff');
   belly.color.set('#ffffff');
@@ -263,41 +289,56 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     // 底座放在节点圆顶部之上 26px 的位置（"开始"胶囊在节点上方约 60px，
     // 这两者之间有足够空白容纳一片尾鳍）
     // 鳍座放在「开始」胶囊与节点圆之间那条空白的中线附近
-    const hub = new THREE.Vector3(tailTip.x - 6, tailTip.y - 52, 0);
+    // 鳍座：从尾尖左上方挪开「开始」胶囊与节点圆之间的遮挡区，
+    // 整片尾鳍完整露在空白处，不被按钮压掉一半。
+    const hub = new THREE.Vector3(tailTip.x - 34, tailTip.y - 46, 0);
     const fanPositions: number[] = [], fanColors: number[] = [], fanIndices: number[] = [];
+    const rays = 15;                // 扇面上的射线（骨梁）：加密后外缘才平滑
+    const span = Math.PI * 0.95;    // 张角 ~170°：一片干净的扇，不会拖到节点下方
+    const R = 54;                   // 鳍展半径（节点圆半径约 56，留出空白）
+    const rootW = 10;               // 根部半宽
     const fanRoot = new THREE.Color(palette.fin);
     const fanTip = new THREE.Color(palette.finTip);
-    const rays = 11;                // 扇面上的射线（骨梁）
-    const span = Math.PI * 0.95;    // 张角 ~170°：一片干净的扇，不会拖到节点下方
-    const R = 52;                   // 鳍展半径（节点圆半径约 56，留出空白）
-    const rootW = 9;                // 根部半宽
+    const fanHigh = new THREE.Color(palette.crestTip);
+    /** 外缘半径：两瓣浪形（中央略凹、两侧各一峰），不是随机锯齿 */
+    const rimAt = (u: number) => {
+      const lobe = Math.cos((u - 0.5) * Math.PI * 2.6);       // −1..1
+      return R * (0.94 + 0.1 * lobe - 0.05 * Math.cos(u * Math.PI * 5));
+    };
     for (let i = 0; i <= rays; i++) {
       const u = i / rays;
       const a = (u - 0.5) * span;
       // 扇形方向：从尾尖沿 tailTangent 方向张开，再向 tailBack 侧铺
       const dirX = tailBack.x * Math.cos(a) - tailBack.y * Math.sin(a);
       const dirY = tailBack.y * Math.cos(a) + tailBack.x * Math.sin(a);
-      // 浪形外缘：每个射线端点在 R 附近起伏
-      const rr = R * (0.82 + 0.36 * Math.abs(Math.sin(u * Math.PI * 3.5)));
-      const rootX = hub.x + dirX * 2;
-      const rootY = hub.y + dirY * 2 - rootW * 0.15;
+      const rr = rimAt(u);
+      const rootX = hub.x + dirX * 3;
+      const rootY = hub.y + dirY * 3 - rootW * 0.15;
       for (const z of [-0.7, 0.7]) {
         fanPositions.push(rootX, rootY, z);
         fanColors.push(fanRoot.r, fanRoot.g, fanRoot.b);
-        fanPositions.push(hub.x + dirX * rr, hub.y + dirY * rr, z);
+        // 中段加一道橙金过渡点：轴向分三段着色，鳍膜有明暗层次
+        const midX = hub.x + dirX * rr * 0.55, midY = hub.y + dirY * rr * 0.55;
+        fanPositions.push(midX, midY, z);
         fanColors.push(fanTip.r, fanTip.g, fanTip.b);
+        fanPositions.push(hub.x + dirX * rr, hub.y + dirY * rr, z);
+        // 外缘：浪峰处亮金，波谷处回落到橙金
+        const edge = fanTip.clone().lerp(fanHigh, 0.35 + 0.35 * Math.cos((u - 0.5) * Math.PI * 2.6));
+        fanColors.push(edge.r, edge.g, edge.b);
       }
     }
-    // 每个射线 4 个顶点：[内-左z, 外-左z, 内-右z, 外-右z]
+    // 每个射线块 6 个顶点：[内-z0, 中-z0, 外-z0, 内-z1, 中-z1, 外-z1]
+    const stride = rays + 1;
     for (let i = 0; i < rays; i++) {
-      const a = i * 4, b = a + 4;
-      // 每个射线块 4 个顶点：[内-z0, 外-z0, 内-z1, 外-z1]
-      // 双面材质下不必区分正反面，按同一方向给三角形即可。
+      const a = i * 6, b = a + 6;
+      // 前表面（z = -0.7）
       fanIndices.push(a, a + 1, b, b, a + 1, b + 1);
-      fanIndices.push(a + 2, a + 3, b + 2, b + 2, a + 3, b + 3);
-      fanIndices.push(a, a + 2, b, b, a + 2, b + 2);
-      fanIndices.push(a + 1, a + 3, b + 1, b + 1, a + 3, b + 3);
+      fanIndices.push(a + 1, a + 2, b + 1, b + 1, a + 2, b + 2);
+      // 后表面（z = +0.7）
+      fanIndices.push(a + 3, b + 3, a + 4, b + 3, b + 4, a + 4);
+      fanIndices.push(a + 4, b + 4, a + 5, b + 4, b + 5, a + 5);
     }
+    void stride;
     const fanGeo = new THREE.BufferGeometry();
     fanGeo.setAttribute('position', new THREE.Float32BufferAttribute(fanPositions, 3));
     fanGeo.setAttribute('color', new THREE.Float32BufferAttribute(fanColors, 3));
@@ -309,6 +350,27 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const fan = new THREE.Mesh(fanGeo, fanMat);
     fan.name = 'solid-caudal-fin';
     root.add(fan);
+    // 尾鳍骨梁：每 2 根射线挑一根，从鳍座拉一道深琥珀细梁到外缘，
+    // 让扇形从"一块纸片"读成"有骨架的鳍"，筋络在光下投出细影。
+    {
+      const rayMat = new THREE.MeshStandardMaterial({ color: palette.fin, roughness: 0.5, metalness: 0.2, side: THREE.DoubleSide });
+      for (let i = 0; i <= rays; i += 2) {
+        const u = i / rays;
+        const a = (u - 0.5) * span;
+        const dirX = tailBack.x * Math.cos(a) - tailBack.y * Math.sin(a);
+        const dirY = tailBack.y * Math.cos(a) + tailBack.x * Math.sin(a);
+        const rr = rimAt(u) - 2;
+        const tip = new THREE.Vector3(hub.x + dirX * rr, hub.y + dirY * rr, 0);
+        const base = new THREE.Vector3(hub.x + dirX * 3, hub.y + dirY * 3, 0);
+        const mid = base.clone().lerp(tip, 0.5);
+        mid.add(new THREE.Vector3(0, 0, 0.55));
+        const rib = new THREE.Mesh(new THREE.TubeGeometry(
+          new THREE.CatmullRomCurve3([base, mid, tip]), 8, 1.6, 6, false
+        ), rayMat);
+        rib.name = 'caudal-fin-rib';
+        root.add(rib);
+      }
+    }
     // 尾柄：把鳍根与尾身连起来，不留下悬空的扇形
     const dx = hub.x - tailTip.x, dy = hub.y - tailTip.y;
     const stemLen = Math.hypot(dx, dy) + 10;

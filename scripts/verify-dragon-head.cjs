@@ -68,7 +68,10 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
       }
     });
     await page.setViewport({ width: 1280, height: 900, deviceScaleFactor: 1 });
-    await page.goto(url, { waitUntil: 'networkidle2', timeout: 120000 });
+    // CRA dev server keeps a long-lived /ws (hot-reload) socket and polls, so
+    // networkidle2 never fires. Wait for the page's load event instead and let
+    // the explicit waitForSelector below cover readiness.
+    await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await page.waitForSelector('.whole-dragon-3d.is-ready', { timeout: 90000 });
     const centerHead = () => page.$eval('.whole-dragon-head-hit', el => el.scrollIntoView({ block: 'center' }));
     const drawCount = () => page.evaluate(() => window.__dragonDraws);
@@ -251,7 +254,7 @@ const output = path.resolve(process.env.DRAGON_OUTPUT || 'artifacts/dragon-head'
         return original.call(this, type, ...args);
       };
     });
-    await fallbackPage.goto(url, { waitUntil: 'networkidle2', timeout: 120000 });
+    await fallbackPage.goto(url, { waitUntil: 'domcontentloaded', timeout: 120000 });
     await fallbackPage.waitForSelector('.whole-dragon-3d:not(.is-ready) .cn-dragon-head', { timeout: 90000 });
     assert.equal(await fallbackPage.$eval('.whole-dragon-fallback', el => getComputedStyle(el).visibility), 'visible');
     assert.equal(await fallbackPage.$$eval('.whole-dragon-3d canvas', els => els.length), 0);

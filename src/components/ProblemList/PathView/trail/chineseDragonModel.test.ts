@@ -73,7 +73,7 @@ describe('authored Chinese dragon head', () => {
     model.update(6.01);
     expect(eye.scale.y).toBeLessThan(0.1);
     model.update(6.2);
-    expect(eye.scale.y).toBe(0.82);
+    expect(eye.scale.y).toBe(0.94);
     model.dispose();
   });
 

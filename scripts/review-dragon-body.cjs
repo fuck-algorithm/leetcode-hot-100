@@ -88,7 +88,9 @@ require.extensions['.ts'] = original;
       window.__view = (cy) => { camera.top = -(cy - 380); camera.bottom = -(cy + 380); camera.updateProjectionMatrix(); renderer.render(scene, camera); };
       window.__loaded = true;
     }, { data: serialized, hide });
-    for (const [name, cy] of [['middle', 520], ['lower', 900], ['legs', 700]]) {
+    const legYs = model.legs.map(leg => -leg.position.y);
+    for (const [name, cy] of [['middle', 520], ['lower', 900], ['legs', 700],
+      ['legs-front', Math.round(legYs[0])], ['legs-back', Math.round(legYs[2])]]) {
       await page.evaluate(cy => window.__view(cy), cy);
       await page.screenshot({ path: path.join(output, `body-study-${name}.png`) });
     }

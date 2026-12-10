@@ -29,6 +29,52 @@ export function taperedTube(points: Point[], radius: number, segments = 40, side
   return geometry;
 }
 
+export interface ShapedTubeOptions {
+  /** 半径沿长度衰减的指数：越大越"锥"（1-t)^taper。 */
+  taper?: number;
+  /** 梢端最小半径（相对 baseRadius 的比例）。 */
+  minRadius?: number;
+  /** 生长环的数量：角、爪根部那种一圈圈鼓起的骨痕。 */
+  rings?: number;
+  /** 生长环的鼓起幅度（相对半径的比例）。 */
+  ringDepth?: number;
+  /** 纵向棱数：真实角是有沟槽的，不是光滑圆锥。 */
+  flutes?: number;
+  /** 沟槽深度（相对半径的比例）。 */
+  fluteDepth?: number;
+  /** 沟槽沿长度扭转的弧度，让棱线螺旋上行而不是笔直一条。 */
+  twist?: number;
+}
+
+/**
+ * 车制感的角/爪：在 TubeGeometry 上按 (t, 角度) 调制半径，
+ * 做出"根部一圈圈生长环 + 纵向棱沟 + 螺旋扭转 + 收尖"的角质结构。
+ * 比单一的 taperedTube 更像一段被雕刻过的骨角，而不是白色塑料管。
+ */
+export function shapedTube(points: Point[], radius: number, segments = 48, sides = 12, options: ShapedTubeOptions = {}) {
+  const curve = new THREE.CatmullRomCurve3(points.map(v));
+  // 先用单位半径建管，再在顶点上乘以真实半径曲线，保持法线可重算。
+  const geometry = new THREE.TubeGeometry(curve, segments, 1, sides, false);
+  const { taper = 0.75, minRadius = 0.02, rings = 0, ringDepth = 0.1, flutes = 0, fluteDepth = 0.02, twist = 0.6 } = options;
+  const position = geometry.getAttribute('position');
+  for (let i = 0; i <= segments; i++) {
+    const t = i / segments;
+    const center = curve.getPointAt(t);
+    const ring = rings ? ringDepth * Math.pow(Math.max(0, Math.sin(t * rings * Math.PI * 2)), 3) * (1 - t * 0.65) : 0;
+    const width = Math.max(minRadius, Math.pow(1 - t, taper)) * (1 + ring);
+    for (let j = 0; j <= sides; j++) {
+      const a = j / sides * Math.PI * 2;
+      const groove = flutes ? 1 - fluteDepth * flutes * 0.5 * (1 + Math.cos(flutes * (a + twist * t))) : 1;
+      const index = i * (sides + 1) + j;
+      const p = new THREE.Vector3().fromBufferAttribute(position, index);
+      p.sub(center).multiplyScalar(width * groove * radius).add(center);
+      position.setXYZ(index, p.x, p.y, p.z);
+    }
+  }
+  geometry.computeVertexNormals();
+  return { geometry, curve };
+}
+
 /** Fused cranium, brow, cheek and muzzle, with excavated eye sockets/nostrils. */
 export const dragonSkullField: SculptField = (x, y, z) => {
   const e = (cx: number, cy: number, cz: number, rx: number, ry: number, rz: number) =>
@@ -104,20 +150,27 @@ export function scaleGeometry(completed = false) {
 }
 
 /** 沿管道长度刷一条颜色渐变（根 → 中段 → 梢），用于鬃毛、龙须、龙角。 */
-function paintTubeGradient(
+export function paintTubeGradient(
   geometry: THREE.BufferGeometry,
   segments: number,
   sides: number,
   root: THREE.Color,
   mid: THREE.Color,
-  tip: THREE.Color
+  tip: THREE.Color,
+  /** 沿"圆周方向"叠一层明暗：让管状须不是一支单色圆棒，边缘有受光/背光之分。 */
+  rimShade = 0.14
 ) {
   const colors: number[] = [];
   for (let i = 0; i <= segments; i++) {
     const t = i / segments;
     const c = root.clone().lerp(mid, THREE.MathUtils.smoothstep(t, 0, 0.55))
       .lerp(tip, THREE.MathUtils.smoothstep(t, 0.5, 1));
-    for (let j = 0; j <= sides; j++) colors.push(c.r, c.g, c.b);
+    for (let j = 0; j <= sides; j++) {
+      const a = j / sides * Math.PI * 2;
+      // 圆周上的受光面（sin(a) 大的半边）提亮、背面压暗；龙须/鬃毛因此有体积感。
+      const shade = 1 + rimShade * Math.sin(a) - rimShade * 0.35;
+      colors.push(c.r * shade, c.g * shade, c.b * shade);
+    }
   }
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 }
@@ -179,6 +232,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   const pupil = material('#070a08', 0.12, 0);
   // 眶环：从眼睑内侧压出一圈深色骨环，眼睛"长在骨头里"而不是贴上去。
   const limbal = material(palette.limbal, 0.55, 0.02);
+  const eyelash = material(completed ? '#1d4a3a' : '#2b1a0c', 0.6, 0.02);
   const catchlight = new THREE.MeshBasicMaterial({ color: '#fff8ea', transparent: true, opacity: 0.9, depthWrite: false });
   materials.push(catchlight);
   const cornea = new THREE.MeshPhysicalMaterial({ color: '#ffffff', transparent: true, opacity: 0.23, roughness: 0.06, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.03, depthWrite: false });
@@ -200,6 +254,9 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   };
   const strand = (name: string, pts: Point[], r: number, m: THREE.Material, parent: THREE.Object3D = head, segments = 40, sides = 10) =>
     mesh(taperedTube(pts, r, segments, sides), m, name, parent);
+  /** 带螺旋棱/生长环的角、爪形管，返回 geometry 便于再刷色。 */
+  const shaped = (name: string, pts: Point[], r: number, m: THREE.Material, parent: THREE.Object3D, segments: number, sides: number, options: ShapedTubeOptions) =>
+    mesh(shapedTube(pts, r, segments, sides, options).geometry, m, name, parent);
   const sculpt = (field: SculptField, min: Point, max: Point, resolution: number, name: string, parent: THREE.Object3D = head) => {
     const geometry = sculptSurface(field, v(min), v(max), resolution);
     // Geometric pores and soft skin variation; no image cards or face textures.
@@ -248,90 +305,228 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   }
 
   // Antlers are asymmetric, ridged bone and branching in all three dimensions.
+  //
+  // 这一版把角当作真正被"雕过"的骨角来做：
+  //   1) 主干不再是一根光管，而是 shapedTube —— 纵向 6 道沟槽 + 缓慢螺旋 + 一圈圈生长节；
+  //   2) 角根埋进一块额骨鼓包，出角处盘出"角座"的软组织褶；
+  //   3) 三叉之外再加一根朝后的细叉、一根眉叉（龙角最典型的"鹿角式"分叉）；
+  //   4) 末梢单独一段暗褐的角尖，让整支角有由骨白到深褐的自然过渡。
+  const antlerBase = new THREE.Color(palette.hornBase);
+  const antlerMid = new THREE.Color(palette.horn);
+  const antlerTip = new THREE.Color(palette.hornTip);
+  const antlerPlates: THREE.Matrix4[] = [];
   for (const s of [-1, 1]) {
-    const pts: Point[] = [[s * 0.6, 1.25, -0.25], [s * 0.88, 1.77, -0.5], [s * 1.18, 2.16, -0.73], [s * 1.37, 2.56, -0.91], [s * 1.27, 2.9, -1.02]];
-    const antler = strand(`antler-${s < 0 ? 'near' : 'far'}`, pts, 0.17, hornGradient, head, 64, 14);
-    paintTubeGradient(antler.geometry, 64, 14, new THREE.Color(palette.hornBase), new THREE.Color(palette.horn), new THREE.Color(palette.hornTip));
-    const pos = antler.geometry.getAttribute('position');
-    for (let i = 0; i < pos.count; i++) {
-      const phase = i % 15 / 14 * Math.PI * 2;
-      const amount = Math.sin(phase * 7 + Math.floor(i / 15) * 0.15) * 0.007;
-      pos.setX(i, pos.getX(i) + amount);
-      pos.setZ(i, pos.getZ(i) + amount * 0.7);
-    }
-    antler.geometry.computeVertexNormals();
+    // 主干：从额顶出发，先外后上再回勾（鹿角式的 S 形）
+    const pts: Point[] = [
+      [s * 0.58, 1.2, -0.15], [s * 0.8, 1.62, -0.44], [s * 1.02, 1.98, -0.68],
+      [s * 1.26, 2.32, -0.86], [s * 1.4, 2.66, -0.96], [s * 1.32, 2.95, -1.04],
+    ];
+    const antler = shaped(`antler-${s < 0 ? 'near' : 'far'}`, pts, 0.175, hornGradient, head, 72, 16, {
+      taper: 0.62, minRadius: 0.12,
+      rings: 6, ringDepth: 0.075,
+      flutes: 6, fluteDepth: 0.025, twist: 1.1,
+    });
+    const coatAntler = (geometry: THREE.BufferGeometry, segments: number, sides: number) =>
+      paintTubeGradient(geometry, segments, sides, antlerBase, antlerMid, antlerTip, 0.2);
+    coatAntler(antler.geometry, 72, 16);
     const hornCurve = new THREE.CatmullRomCurve3(pts.map(v));
-    for (let ring = 0; ring < 9; ring++) {
-      const t = 0.055 + ring * 0.057;
+    // 生长节：一圈圈比主干略粗的骨环，越往梢越细、越浅
+    for (let ring = 0; ring < 10; ring++) {
+      const t = 0.05 + ring * 0.062;
       const p = hornCurve.getPointAt(t);
-      const ringMesh = mesh(new THREE.TorusGeometry(0.17 * Math.pow(1 - t, 0.72), 0.009, 5, 18), ring % 3 ? horn : hornTip, 'antler-growth-ridge');
+      const radius = 0.175 * Math.pow(1 - t * 0.9, 0.62);
+      const ringMesh = mesh(new THREE.TorusGeometry(radius * 1.04, 0.0075, 5, 20), ring % 3 ? horn : hornTip, 'antler-growth-ridge');
       ringMesh.position.copy(p);
       ringMesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), hornCurve.getTangentAt(t));
     }
-    const forwardProng = strand('antler-forward-prong', [[s * 0.86, 1.73, -0.45], [s * 0.67, 2.08, -0.1], [s * 0.73, 2.43, 0.12]], 0.1, hornGradient);
-    paintTubeGradient(forwardProng.geometry, 40, 10, new THREE.Color(palette.hornBase), new THREE.Color(palette.horn), new THREE.Color(palette.hornTip));
-    const outerProng = strand('antler-outer-prong', [[s * 1.13, 2.1, -0.7], [s * 1.56, 2.2, -0.52], [s * 1.76, 2.52, -0.43]], 0.085, hornGradient);
-    paintTubeGradient(outerProng.geometry, 40, 10, new THREE.Color(palette.hornBase), new THREE.Color(palette.horn), new THREE.Color(palette.hornTip));
-    strand('antler-dark-tip', [[s * 1.37, 2.56, -0.91], [s * 1.35, 2.75, -0.97], [s * 1.27, 2.9, -1.02]], 0.043, hornTip);
-    ellipsoid('horn-root', [s * 0.6, 1.28, -0.25], [0.23, 0.16, 0.23], skin);
+    // 三道主叉：前叉（眉叉）、上叉、后叉，越出主干越细，全部带沟槽
+    const prong = (name: string, points: Point[], radius: number, length: number) => {
+      const piece = shaped(name, points, radius, hornGradient, head, 40, 10, {
+        taper: 0.85, minRadius: 0.06,
+        flutes: 4, fluteDepth: 0.02, twist: 0.7,
+        rings: length, ringDepth: 0.05,
+      });
+      coatAntler(piece.geometry, 40, 10);
+      return piece;
+    };
+    // 眉叉：从头角中段向前上方挑出，是"龙"区别于普通鹿角的那一根
+    prong('antler-forward-prong', [[s * 0.8, 1.62, -0.44], [s * 0.6, 1.98, -0.06], [s * 0.64, 2.32, 0.16], [s * 0.71, 2.56, 0.2]], 0.095, 4);
+    // 上叉：继续向上、略外翻
+    prong('antler-outer-prong', [[s * 1.02, 1.98, -0.68], [s * 1.42, 2.08, -0.5], [s * 1.69, 2.34, -0.38], [s * 1.82, 2.6, -0.28]], 0.082, 4);
+    // 后叉：向脑后甩出，制造剪影上的纵深
+    prong('antler-rear-prong', [[s * 1.26, 2.32, -0.86], [s * 1.36, 2.4, -1.26], [s * 1.3, 2.6, -1.56]], 0.07, 3);
+    // 角尖：末梢一段深褐，压住"整根都是奶白骨头"的塑料感
+    const darkTip = shaped('antler-dark-tip', [[s * 1.4, 2.66, -0.96], [s * 1.38, 2.85, -1.02], [s * 1.32, 2.95, -1.04]], 0.062, hornGradient, head, 24, 10, {
+      taper: 1.0, minRadius: 0.55, flutes: 4, fluteDepth: 0.03,
+    });
+    paintTubeGradient(darkTip.geometry, 24, 10, antlerMid, antlerTip, new THREE.Color(palette.dark), 0.16);
+    // 角根：皮肤鼓包 + 一圈皱褶，角"从肉里长出来"而不是插进去
+    ellipsoid('horn-root', [s * 0.58, 1.22, -0.15], [0.25, 0.17, 0.24], skin);
+    for (let i = 0; i < 3; i++) {
+      const r = 0.2 + i * 0.035;
+      strand('antler-root-fold', [
+        [s * (0.58 - r), 1.2 + i * 0.03, -0.15 + r * 0.4],
+        [s * 0.58, 1.29 + i * 0.04, -0.15 - r],
+        [s * (0.58 + r), 1.2 + i * 0.03, -0.15 + r * 0.4],
+      ], 0.012, crease);
+    }
+    // 角座边缘的细小鳞：角与头皮衔接处有一圈甲片，接缝不会显得"穿模"
+    for (let i = 0; i < 7; i++) {
+      const a = i / 7 * Math.PI * 2;
+      const d = new THREE.Object3D();
+      d.position.set(s * (0.58 + Math.cos(a) * 0.21), 1.26, -0.15 + Math.sin(a) * 0.2);
+      d.quaternion.setFromEuler(new THREE.Euler(Math.sin(a) * 0.6, 0, -Math.cos(a) * 0.6));
+      d.scale.set(0.055, 0.07, 0.02);
+      d.updateMatrix();
+      antlerPlates.push(d.matrix.clone());
+    }
   }
+  // 角座鳞：用与头部同一种"瓦片"几何，摆成一圈压在角根头皮上
+  const antlerScaleMesh = new THREE.InstancedMesh(scaleGeometry(completed), scaleMat, antlerPlates.length);
+  antlerScaleMesh.name = 'antler-socket-scales';
+  {
+    const tint = new THREE.Color(palette.scales).lerp(new THREE.Color(palette.hornBase), 0.35);
+    antlerPlates.forEach((matrix, i) => {
+      antlerScaleMesh.setMatrixAt(i, matrix);
+      antlerScaleMesh.setColorAt(i, tint.clone().multiplyScalar(0.9 + 0.1 * Math.sin(i * 2.3)));
+    });
+  }
+  antlerScaleMesh.castShadow = false;
+  antlerScaleMesh.receiveShadow = true;
+  head.add(antlerScaleMesh);
 
   // Recessed eyes on BOTH sides, with radial iris fibres and a wet corneal surface.
+  //
+  // 眼睛这一版按"爬行类/龙"的眼球结构拆开做，而不是两颗琥珀玻璃珠：
+  //   - 巩膜不是纯色球，眼白里带血丝（细线）；
+  //   - 虹膜加了双层放射纹理：内圈细密纤维、外圈粗一点的纤维，再加一圈金色环带；
+  //   - 竖瞳外侧有一圈"瞳缘暗环"，瞳孔边缘不再直接切到虹膜；
+  //   - 上眼睑有一段从内眼角挑起的"眉睫"（龙的眼角上扬、凶相来自这里）；
+  //   - 眼窝加了一圈"泪骨突"，把眼球三面嵌进骨头。
   const eyes: THREE.Group[] = [];
   const eyelids: THREE.Mesh[] = [];
   const gazeGroups: THREE.Group[] = [];
   const eyePivots: number[] = [];
+  const scleraVeinMat = new THREE.LineBasicMaterial({ color: '#7a4b1f', transparent: true, opacity: 0.5 });
+  materials.push(scleraVeinMat);
+  const irisFineMat = new THREE.LineBasicMaterial({ color: '#5b3c12', transparent: true, opacity: 0.55 });
+  materials.push(irisFineMat);
+  const irisCoarseMat = new THREE.LineBasicMaterial({ color: '#2e2008', transparent: true, opacity: 0.42 });
+  materials.push(irisCoarseMat);
   for (const s of [-1, 1]) {
     const eye = new THREE.Group();
     eye.name = s < 0 ? 'eye' : 'eye-far';
     eye.position.set(s * 0.65, 0.66, 0.5);
     // 眼球整体外缘收缩；下颌方向压暗（见下），半边嵌进骨头。
-    eye.scale.setScalar(0.82);
+    eye.scale.setScalar(0.94);
     eye.rotation.y = s * 0.5;
     head.add(eye);
     eyes.push(eye);
     eyePivots.push(0.55);
-    ellipsoid('eye-globe', [0, 0, 0], [0.225, 0.195, 0.18], eyeWhite, eye);
+    // 眼球不是一颗球：巩膜片（眼白）、虹膜、瞳孔分开做。
+    // 旧版把一整个椭球当眼白，于是正面看到的是"一颗奶黄色玻璃球"，眼睛大半被球体吃掉。
+    // 现在巩膜压成薄薄的"眼白片"，藏在眼睑与眶环围成的缝里，只有眼裂里那一小片看得见。
+    const sclera = ellipsoid('eye-globe', [0, 0, -0.012], [0.126, 0.106, 0.103], eyeWhite, eye);
+    // 巩膜血丝：几根细线贴着巩膜片走，通向内外眼角
+    {
+      const veins: number[] = [];
+      for (let i = 0; i < 3; i++) {
+        const y = 0.05 - i * 0.045;
+        for (let k = 0; k < 3; k++) {
+          const x0 = -0.16 + k * 0.09, x1 = x0 + 0.09;
+          const wob = Math.sin(k * 1.7 + i * 2.1) * 0.01;
+          veins.push(x0, y + wob, 0.086, x1, y + Math.sin((k + 1) * 1.7 + i * 2.1) * 0.01, 0.086);
+        }
+      }
+      const veinGeo = new THREE.BufferGeometry();
+      veinGeo.setAttribute('position', new THREE.Float32BufferAttribute(veins, 3));
+      const veinLines = new THREE.LineSegments(veinGeo, scleraVeinMat);
+      veinLines.name = 'sclera-veins';
+      eye.add(veinLines);
+    }
+    void sclera;
     const gazeGroup = new THREE.Group();
     gazeGroup.name = 'iris-tracking';
     eye.add(gazeGroup);
     gazeGroups.push(gazeGroup);
-    ellipsoid('eye-iris', [0, 0, 0.152], [0.137, 0.137, 0.035], iris, gazeGroup);
-    ellipsoid('vertical-pupil', [0, 0, 0.185], [0.018, 0.119, 0.01], pupil, gazeGroup);
-    const fibreGeo = new THREE.BufferGeometry();
-    const fibres: number[] = [];
-    for (let i = 0; i < 70; i++) {
-      const a = i / 70 * Math.PI * 2;
-      fibres.push(Math.sin(a) * 0.06, Math.cos(a) * 0.075, 0.187, Math.sin(a + 0.05) * 0.143, Math.cos(a + 0.05) * 0.14, 0.17);
+    // 虹膜：贴在巩膜片上的薄圆盘，半径略小于眼裂高度，边缘被眼睑压住
+    ellipsoid('eye-iris', [0, 0, 0.072], [0.108, 0.108, 0.018], iris, gazeGroup);
+    // 虹膜外圈亮环（金色环带）：眼睛从正面看有一圈"金边"，更像琥珀瞳孔
+    const irisBand = new THREE.Mesh(new THREE.TorusGeometry(0.09, 0.0075, 6, 32), material('#c8861c', 0.3, 0.25));
+    irisBand.name = 'iris-gold-band';
+    irisBand.position.set(0, 0, 0.088);
+    gazeGroup.add(irisBand);
+    // 双层放射纹：内圈 84 根细纤维，外圈 36 根粗一点的纤维，疏密不同才有层次
+    for (const [count, inner, outer, mat, name] of [
+      [84, 0.04, 0.079, irisFineMat, 'iris-fine-fibres'],
+      [36, 0.011, 0.099, irisCoarseMat, 'iris-coarse-fibres'],
+    ] as [number, number, number, THREE.LineBasicMaterial, string][]) {
+      const fibres: number[] = [];
+      for (let i = 0; i < count; i++) {
+        const a = i / count * Math.PI * 2 + 0.013;
+        const wob = Math.sin(i * 1.91) * 0.006;
+        fibres.push(Math.sin(a) * inner, Math.cos(a) * inner, 0.088,
+          Math.sin(a + wob) * outer, Math.cos(a + wob) * outer, 0.085);
+      }
+      const fibreGeo = new THREE.BufferGeometry();
+      fibreGeo.setAttribute('position', new THREE.Float32BufferAttribute(fibres, 3));
+      const lines = new THREE.LineSegments(fibreGeo, mat);
+      lines.name = name;
+      gazeGroup.add(lines);
     }
-    fibreGeo.setAttribute('position', new THREE.Float32BufferAttribute(fibres, 3));
-    const fibreMat = new THREE.LineBasicMaterial({ color: '#62451c', transparent: true, opacity: 0.65 });
-    materials.push(fibreMat);
-    gazeGroup.add(new THREE.LineSegments(fibreGeo, fibreMat));
-    ellipsoid('corneal-shell', [0, 0, 0.142], [0.15, 0.148, 0.068], cornea, eye).castShadow = false;
+    ellipsoid('vertical-pupil', [0, 0, 0.089], [0.01, 0.068, 0.005], pupil, gazeGroup);
+    // 瞳缘：竖瞳外的一圈深褐环，把瞳孔和虹膜的边界"软"下来
+    const pupilRim = new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.0045, 5, 20), limbal);
+    pupilRim.name = 'pupil-rim';
+    pupilRim.position.set(0, 0, 0.092);
+    pupilRim.scale.set(0.6, 3.4, 1);
+    gazeGroup.add(pupilRim);
+    // 角膜：一层很薄的透明壳，只盖住虹膜那一片，不再是罩住整颗球的玻璃罩
+    ellipsoid('corneal-shell', [0, 0, 0.072], [0.117, 0.115, 0.036], cornea, eye).castShadow = false;
     // 眶环：一圈与皮肤同色的眼睑棱，把眼球和面骨接起来。
     // 用深色环会变成一副"护目镜"；眼窝既然已经雕深，这里只需骨肉过渡。
-    const socketRing = new THREE.Mesh(new THREE.TorusGeometry(0.185, 0.023, 10, 28), skin);
+    // 眶环只做"眼睑边缘"那一道窄棱：粗环会变成一副橙色护目镜
+    const socketRing = new THREE.Mesh(new THREE.TorusGeometry(0.156, 0.014, 8, 30), skin);
     socketRing.name = 'orbital-ring';
-    socketRing.position.set(0, 0, 0.15);
-    socketRing.scale.set(1, 1.06, 1);
+    socketRing.position.set(0, 0, 0.008);
+    socketRing.scale.set(1, 0.84, 0.62);
     eye.add(socketRing);
+    // 泪骨突：眼眶下缘一块外凸的骨片，眼球下方"被骨头托住"
+    const tearBone = ellipsoid('tear-bone', [0, -0.152, 0.03], [0.09, 0.026, 0.03], skin, eye);
+    tearBone.rotation.z = s * 0.18;
     // 虹膜外缘的深色环（limbal ring），只压住虹膜最外一圈，不遮瞳孔
-    const limbalRing = new THREE.Mesh(new THREE.TorusGeometry(0.136, 0.011, 8, 26), limbal);
+    const limbalRing = new THREE.Mesh(new THREE.TorusGeometry(0.106, 0.0065, 8, 26), limbal);
     limbalRing.name = 'limbal-ring';
-    limbalRing.position.set(0, 0, 0.168);
+    limbalRing.position.set(0, 0, 0.084);
     gazeGroup.add(limbalRing);
     // 角膜高光点：让眼睛有"湿润反光"，不再是两颗哑光玻璃珠
-    const glint = ellipsoid('eye-catchlight', [-0.05, 0.062, 0.203], [0.034, 0.025, 0.012], catchlight, eye);
+    const glint = ellipsoid('eye-catchlight', [-0.035, 0.041, 0.094], [0.016, 0.012, 0.006], catchlight, eye);
     glint.castShadow = false;
     glint.renderOrder = 4;
-    const lid = ellipsoid('nictitating-eyelid', [0, 0.22, 0.09], [0.235, 0.02, 0.13], skin, eye);
+    // 眼睑：上下各一条厚眼皮，把眼球夹成一条上扬的窄缝（杏眼/吊眼）
+    const lid = ellipsoid('nictitating-eyelid', [0, 0.17, 0.06], [0.2, 0.022, 0.11], skin, eye);
     eyelids.push(lid);
-    strand('upper-orbital-lid', [[-0.24, 0.01, 0], [-0.14, 0.13, 0.14], [0.09, 0.15, 0.14], [0.24, 0.07, 0]], 0.057, skin, eye);
-    strand('lower-eyelid', [[-0.23, 0, 0], [-0.12, -0.15, 0.12], [0.1, -0.15, 0.12], [0.23, 0, 0]], 0.042, ridge, eye);
+    const upperLid = strand('upper-orbital-lid', [[-0.19, 0.012, 0.02], [-0.1, 0.1, 0.082], [0.072, 0.112, 0.082], [0.19, 0.065, 0.02]], 0.019, skin, eye);
+    upperLid.scale.set(1, 0.7, 0.85);
+    const lowerLid = strand('lower-eyelid', [[-0.19, 0.0, 0.03], [-0.09, -0.088, 0.088], [0.08, -0.088, 0.088], [0.19, 0.012, 0.03]], 0.016, ridge, eye);
+    lowerLid.scale.y = 0.88;
+    // 外眼角向上挑起的"眼尾弧"：一条从外眼角沿上眼缘甩向眉侧的皮肉脊，
+    // 这是龙相凶不凶的关键——眼角上扬，眼睛才不是圆眼。
+    strand('outer-eye-lift', [[0.165, 0.02, 0.02], [0.19, 0.06, 0.005], [0.2, 0.095, -0.02]], 0.008, skin, eye);
+    strand('eye-tail-lash', [[0.16, 0.1, 0.01], [0.23, 0.132, -0.03], [0.29, 0.108, -0.07]], 0.006, eyelash, eye, 18, 5);
+    // 上眼缘的一排短睫毛：沿上睑弧线朝外上方挑，眼角处最长
+    for (let i = 0; i < 6; i++) {
+      const u = i / 5;
+      const x = -0.15 + u * 0.33;
+      const y = 0.13 + Math.sin(u * Math.PI) * 0.06;
+      const z = 0.06 - Math.sin(u * Math.PI) * 0.018;
+      strand('upper-lash', [[x, y, z], [x + 0.02, y + 0.06, z + 0.025], [x + 0.05, y + 0.1, z + 0.035]], 0.0065 + u * 0.0025, eyelash, eye, 12, 6);
+    }
     // 眉骨：从眼眶内上方向后上走的一条粗壮骨脊。
     // 起点收进眼眶环内侧，末端交给眉梢短毛——两头都埋进结构，不再悬空。
-    strand('brow-bone', [[s * 0.3, 0.78, 0.86], [s * 0.62, 0.98, 0.84], [s * 0.93, 1.02, 0.5], [s * 1.07, 1.24, 0.02], [s * 1.04, 1.3, -0.14]], 0.075, accent);
+    // 眉骨：细一档、更贴骨。旧版是一根粗橙管横在脸上，正面看像"贴了两根眉毛道具"；
+    // 现在根部收进眼眶、中段压薄、末端交给眉梢短毛，读成一道骨脊。
+    strand('brow-bone', [[s * 0.29, 0.79, 0.82], [s * 0.58, 0.97, 0.8], [s * 0.86, 1.0, 0.48], [s * 1.0, 1.2, 0.04], [s * 0.99, 1.27, -0.12]], 0.046, accent);
     for (let j = 0; j < 4; j++) {
       strand('brow-crease', [[s * (0.3 + j * 0.11), 1.04 + j * 0.025, 0.78 - j * 0.06], [s * (0.4 + j * 0.12), 1.21, 0.66 - j * 0.08], [s * (0.48 + j * 0.12), 1.35, 0.39 - j * 0.05]], 0.011, crease);
     }
@@ -526,35 +721,61 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     const inner = ellipsoid('ear-interior', [s * 0.99, 0.84, -0.24], [0.07, 0.18, 0.03], jade);
     inner.rotation.z = -s * 0.55;
     strand('temple-colour-ridge', [[s * 0.88, 0.49, 0.17], [s * 0.94, 0.19, 0.18], [s * 0.84, -0.05, 0.12]], 0.035, accent);
-    strand('cheek-fold-highlight', [[s * 0.72, 0.04, 0.54], [s * 0.79, -0.1, 0.42], [s * 0.65, -0.19, 0.32]], 0.02, ridge);
+    strand('cheek-fold-highlight', [[s * 0.72, 0.04, 0.54], [s * 0.78, -0.08, 0.44], [s * 0.7, -0.16, 0.36]], 0.013, crease);
     strand('cheek-horn', [[s * 0.77, -0.06, 0.1], [s * 1.02, -0.05, -0.08], [s * 1.17, 0.12, -0.29]], 0.09, horn);
   }
 
-  // Forehead crest and whisker follicles break up the polished toy-like silhouette.
-  for (let i = 0; i < 7; i++) {
-    strand('crown-crest', [[0, 1.43 - i * 0.045, 0.1 - i * 0.15], [0, 1.66, -i * 0.16], [0, 1.79, -0.2 - i * 0.15]], 0.09, ridge);
+  // 额顶冠鬃：两列从额骨中线长出来、向后脑翻起的火焰形鬃片（中缝两侧各一列）。
+  // 旧版是单列竖直细管，正面看就是"额顶插着一根白刺"。现在：
+  //   - 左右各一列、根部埋进额骨（起点取在颅顶表面附近，不是悬空）；
+  //   - 长度中间长、两侧短，一路向脑后倒伏，形成一道"鬃冠"；
+  //   - 颜色走鬃毛的朱红 → 橙金 → 金梢梯度。
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 4; i++) {
+      const spread = 1 - i / 4;
+      const length = 0.22 + spread * 0.26;
+      const rootX = side * (0.07 + i * 0.04);
+      const pts: Point[] = [
+        [rootX, 1.28 - i * 0.05, 0.1 - i * 0.16],
+        [rootX + side * 0.05, 1.4 + length * 0.18, -0.12 - i * 0.17],
+        [rootX + side * 0.09, 1.44 + length * 0.3, -0.32 - i * 0.16],
+        [rootX + side * 0.11, 1.4 + length * 0.42, -0.5 - i * 0.14],
+      ];
+      const crestLock = strand('crown-crest', pts, 0.048 + spread * 0.03, maneGradient, head, 30, 8);
+      // 冠鬃走**深朱红 → 赤橙**，不用亮金梢：额顶上金色小尖会读成"第二对龙角"。
+      paintTubeGradient(crestLock.geometry, 30, 8, new THREE.Color(palette.mane), new THREE.Color(palette.crest), new THREE.Color(palette.crestLight), 0.18);
+    }
   }
 
+  //
+  // 龙须：这一版按"活须"来做，而不是几根从脸上伸出去的红管。
+  //   1) 主须走一条**S 形长弧 + 收梢回勾**的曲线，末端卷成小钩，像被风带起来的须；
+  //   2) 每根主须再分三丝（内侧、外侧、后背各一根细丝），末端是"分叉的须梢"；
+  //   3) 主须近梢沿身侧再挂一排**须刺**（细短毛），从远看是带着毛边的软须；
+  //   4) 颜色是沿长度三段渐变（朱红 → 橙金 → 亮金），并要求圆周方向有明暗；
+  //   5) 动画叠加三层频率：整体缓摆 + 中层波动 + 梢部抽动，越往梢振幅越大。
   const whiskers: { mesh: THREE.Mesh; rest: Float32Array; phase: number; segments: number; sides: number }[] = [];
   type WhiskerTint = [string, string, string];
   const addWhisker = (
     name: string, pts: Point[], radius: number, phase: number,
     parent: THREE.Object3D = head,
-    tint: WhiskerTint = [palette.mane, palette.maneLight, palette.maneTip]
+    tint: WhiskerTint = [palette.mane, palette.maneLight, palette.maneTip],
+    segments = 64, sides = 8
   ) => {
-    const segments = 56, sides = 7;
     const obj = strand(name, pts, radius, maneLight, parent, segments, sides);
-    paintTubeGradient(obj.geometry, segments, sides, new THREE.Color(tint[0]), new THREE.Color(tint[1]), new THREE.Color(tint[2]));
+    paintTubeGradient(obj.geometry, segments, sides, new THREE.Color(tint[0]), new THREE.Color(tint[1]), new THREE.Color(tint[2]), 0.22);
     obj.frustumCulled = false;
     const attr = obj.geometry.getAttribute('position') as THREE.BufferAttribute;
     attr.setUsage(THREE.DynamicDrawUsage);
     whiskers.push({ mesh: obj, rest: new Float32Array(attr.array), phase, segments, sides });
+    return obj;
   };
   // 三套须色：上须朱红→橙金、中须铜红→金梢、下颌须深红→橙。
   // 同一张脸上三种红铜梯度，龙须不再是几根一模一样的红管。
   const whiskerTint: WhiskerTint = [palette.mane, palette.maneLight, palette.maneTip];
   const copperTint: WhiskerTint = [palette.crest, palette.crestLight, palette.crestTip];
   const beardTint: WhiskerTint = [palette.mane, palette.crestLight, palette.maneTip];
+  const glintTint: WhiskerTint = [palette.maneLight, palette.maneTip, palette.highlight];
   for (const s of [-1, 1]) {
     ellipsoid('whisker-follicle', [s * 0.48, -0.08, 1.7], [0.09, 0.075, 0.09], skin);
     // 须囊：须根处一圈湿润黏膜褶，龙须是"从肉里长出来"的，不是插进脸颊的红管
@@ -564,18 +785,97 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     whiskerRoot.rotation.y = s * 1.15;
     whiskerRoot.rotation.z = s * 0.25;
     head.add(whiskerRoot);
-    // 主上须
-    addWhisker(s < 0 ? 'whisker-near' : 'whisker-far', [[s * 0.48, -0.06, 1.72], [s * 1.12, 0.12, 1.85], [s * 1.9, 0.02, 1.57], [s * 2.21, -0.49, 1.27], [s * 2.02, -0.99, 1.04]], 0.034, s === -1 ? 0 : 1.8, head, whiskerTint);
-    // 须梢分岔：主须近梢处再分出两根细丝，末端不再是单根圆头的"红棒"
-    addWhisker('whisker-split-inner', [[s * 1.9, 0.02, 1.57], [s * 2.06, -0.16, 1.44], [s * 2.14, -0.56, 1.24], [s * 2.06, -0.86, 1.12]], 0.011, 1.1 + s, head, whiskerTint);
-    addWhisker('whisker-split-outer', [[s * 2.21, -0.49, 1.27], [s * 2.33, -0.66, 1.15], [s * 2.31, -0.92, 1.03], [s * 2.19, -1.1, 0.97]], 0.009, 2.7 + s, head, copperTint);
+    // 须根处的一小撮茸毛：龙须不是凭空插在脸上
+    for (let i = 0; i < 4; i++) {
+      const a = i * 0.7 + 0.4;
+      addWhisker('whisker-root-down', [
+        [s * 0.48, -0.07, 1.72],
+        [s * (0.5 + Math.cos(a) * 0.07), -0.07 + Math.sin(a) * 0.05, 1.72 + Math.cos(a) * 0.05],
+        [s * (0.51 + Math.cos(a) * 0.1), -0.06 + Math.sin(a) * 0.09, 1.73 + Math.cos(a) * 0.09],
+      ], 0.006, i * 0.4, head, whiskerTint, 16, 5);
+    }
+    // 主须：S 形长弧 + 梢端回勾成卷。
+    // 曲线用**解析式**生成而不是手工四个点：须身由一道道正弦行波叠出来的，
+    // 每一段的朝向都在缓慢改变，因此停下来的时候也像"被风托着"，
+    // 而不是几根直线折成的红棍。梢端最后卷成一个小环，是活的须。
+    const mainCurve = (u: number): Point => {
+      // x 从须根 (0.48) 一路向外伸展到约 2.45，后半程开始回收
+      const out = 0.48 + Math.sin(Math.min(1, u * 1.35) * Math.PI * 0.5) * 1.95
+        - Math.pow(Math.max(0, u - 0.72) / 0.28, 2) * 0.34;
+      const lift = Math.sin(u * Math.PI * 1.15) * 0.34 - u * 0.55
+        - Math.pow(Math.max(0, u - 0.8) / 0.2, 2) * 0.5;
+      const sag = Math.max(0, u - 0.62) / 0.38;
+      const curl = sag * sag * 0.62;
+      return [
+        s * (out - curl * 0.7),
+        -0.06 + lift + curl * 0.52,
+        1.72 + Math.sin(u * Math.PI * 0.85) * 0.32 - u * 0.42 + curl * 0.5,
+      ].map(v => Number(v.toFixed(4))) as Point;
+    };
+    const main: Point[] = [];
+    for (let i = 0; i <= 13; i++) main.push(mainCurve(i / 13));
+    addWhisker(s < 0 ? 'whisker-near' : 'whisker-far', main, 0.034, s === -1 ? 0 : 1.8, head, whiskerTint, 88, 9);
+    // 在须身的任意参数位置取点（用于分叉、须刺、卷梢），保证它们真的长在须上
+    const at = (u: number): Point => mainCurve(u);
+    // 须梢分岔：主须在 0.62 / 0.8 处各分出细丝，末梢继续弯向不同方向，
+    // 三根须梢因此各自卷成不同弧度，而不是三根平行红管。
+    const fork = (from: number, end: number, bend: number, radius: number, tint: WhiskerTint, phase: number) => {
+      const pts: Point[] = [];
+      for (let i = 0; i <= 6; i++) {
+        const u = from + (end - from) * i / 6;
+        const base = at(u);
+        const w = i / 6;
+        pts.push([base[0] + s * bend * w, base[1] - bend * 0.42 * w * w, base[2] - bend * 0.5 * w]);
+      }
+      addWhisker('whisker-fork', pts, radius, phase, head, tint, 40, 6);
+    };
+    fork(0.6, 0.78, 0.3, 0.011, whiskerTint, 1.1 + s);
+    fork(0.72, 0.9, 0.42, 0.009, copperTint, 2.7 + s);
+    fork(0.8, 0.96, 0.26, 0.0075, glintTint, 4.2 - s);
+    // 须刺：主须前半段沿外侧挂的一排细短毛，远看是带毛边的软须
+    for (let i = 0; i < 9; i++) {
+      const u = 0.18 + i * 0.07;
+      const base = at(u);
+      const length = 0.2 - i * 0.011;
+      addWhisker('whisker-barb', [
+        base,
+        [base[0] + s * length * 0.4, base[1] + length * 0.5, base[2] - length * 0.25],
+        [base[0] + s * length * 0.62, base[1] + length * 0.78, base[2] - length * 0.58],
+      ], 0.0052, i * 0.9 + s, head, whiskerTint, 14, 4);
+    }
     // 中须：位于上下须之间，更细、偏铜色，正面看有层次
-    addWhisker('whisker-mid', [[s * 0.47, -0.12, 1.63], [s * 1.05, -0.15, 1.79], [s * 1.7, -0.42, 1.6], [s * 1.98, -0.82, 1.3]], 0.013, 2.4 - s, head, copperTint);
+    addWhisker('whisker-mid', [
+      [s * 0.47, -0.12, 1.63], [s * 1.02, -0.12, 1.86], [s * 1.58, -0.34, 1.72],
+      [s * 1.96, -0.74, 1.4], [s * 2.04, -1.02, 1.14], [s * 1.9, -1.1, 1.0],
+    ], 0.013, 2.4 - s, head, copperTint, 56, 7);
     // 下须
-    addWhisker('whisker-lower', [[s * 0.5, -0.17, 1.57], [s * 1.1, -0.34, 1.72], [s * 1.62, -0.63, 1.53], [s * 1.73, -1.15, 1.22]], 0.019, 3 + s, head, copperTint);
-    for (let i = 0; i < 8; i++) {
-      const x = s * (0.06 + i * 0.06);
-      addWhisker(`beard-${s}-${i}`, [[x, -0.37, 1.57 - i * 0.07], [x * 1.2, -0.69, 1.6 - i * 0.05], [x * 1.5, -1.12 - 0.12 * Math.sin(i), 1.25 - i * 0.04]], 0.024, i * 0.7, jaw, beardTint);
+    addWhisker('whisker-lower', [
+      [s * 0.5, -0.17, 1.57], [s * 1.08, -0.32, 1.82], [s * 1.6, -0.6, 1.64],
+      [s * 1.86, -1.0, 1.36], [s * 1.78, -1.22, 1.16],
+    ], 0.019, 3 + s, head, copperTint, 52, 7);
+    // 颊须：从下颌角向后甩的一根长须，侧面看把头部轮廓拖长
+    addWhisker('whisker-cheek', [
+      [s * 0.52, -0.3, 1.2], [s * 0.86, -0.46, 0.72], [s * 1.02, -0.82, 0.2],
+      [s * 0.94, -1.16, -0.3], [s * 0.76, -1.3, -0.62],
+    ], 0.016, 5.1 + s, head, beardTint, 56, 7);
+    for (let i = 0; i < 6; i++) {
+      const x = s * (0.07 + i * 0.075);
+      const len = 0.72 + (i % 3) * 0.14;
+      const wob = Math.sin(i * 1.9) * 0.12;
+      addWhisker(`beard-${s}-${i}`, [
+        [x, -0.37, 1.57 - i * 0.075],
+        [x * 1.18, -0.64, 1.62 - i * 0.06],
+        [x * 1.42, -0.95 - len * 0.25, 1.42 - i * 0.05],
+        [x * 1.5 + wob, -1.16 - len * 0.4, 1.2 - i * 0.04],
+        [x * 1.34 + wob, -1.32 - len * 0.5, 1.02 - i * 0.03],
+      ], 0.017 - i * 0.001, i * 0.7, jaw, beardTint, 44, 6);
+    }
+    // 颌下一撮向前的短须，收住整片胡须的下缘
+    for (let i = 0; i < 3; i++) {
+      addWhisker(`beard-centre-${s}-${i}`, [
+        [s * 0.04, -0.36, 1.62 - i * 0.06], [s * 0.1, -0.66, 1.78 - i * 0.08],
+        [s * 0.14, -1.0, 1.7 - i * 0.06], [s * 0.12, -1.16, 1.5 - i * 0.05],
+      ], 0.011, i * 1.3 + s, jaw, beardTint, 32, 5);
     }
     // 眉梢短毛：把眉骨管端收进一撮火焰眉，正面看不到"悬空的管口"
     for (let j = 0; j < 3; j++) {
@@ -601,18 +901,27 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     jaw.rotation.x = 0.075 + Math.sin(seconds * 1.35) * 0.025;
     const blink = seconds % 6.8;
     const closure = blink > 5.9 && blink < 6.12 ? Math.sin((blink - 5.9) / 0.22 * Math.PI) : 0;
-    eyes.forEach(eye => { eye.scale.y = 0.82 * (1 - closure * 0.92); });
+    eyes.forEach(eye => { eye.scale.y = 0.94 * (1 - closure * 0.92); });
     eyelids.forEach(lid => { lid.position.y = 0.22 - closure * 0.19; lid.scale.y = 0.02 + closure * 0.17; });
     maneLocks.forEach(({ obj, phase }) => { obj.rotation.y = Math.sin(seconds * 1.2 + phase) * 0.012; });
     for (const w of whiskers) {
       const attr = w.mesh.geometry.getAttribute('position');
       for (let i = 0; i <= w.segments; i++) {
-        const t = i / w.segments, weight = t * t;
-        const dy = weight * (0.14 * Math.sin(seconds * 1.9 - t * 4.5 + w.phase) + 0.045 * Math.sin(seconds * 3.1 - t * 7 + w.phase));
-        const dz = weight * 0.13 * Math.sin(seconds * 1.6 - t * 4 + w.phase);
+        const t = i / w.segments;
+        // 三层运动叠加：越往梢权重越大。
+        //   - 0.11 的整根缓摆（低频、全场同相，像被气流带着走）
+        //   - 0.05 的中段波（沿长度行进的慢波，让须身有起伏）
+        //   - 0.018 的梢部抽动（高频短促，只有最后两三成可见）
+        const weight = Math.pow(t, 2.1);
+        const slow = Math.sin(seconds * 0.9 - t * 2.6 + w.phase);
+        const wave = Math.sin(seconds * 1.8 - t * 4.6 + w.phase);
+        const flick = Math.sin(seconds * 3.4 - t * 9.0 + w.phase) * Math.pow(Math.max(0, t - 0.55) / 0.45, 2);
+        const dy = weight * (0.15 * slow + 0.05 * wave + 0.034 * flick);
+        const dz = weight * (0.11 * wave + 0.03 * flick);
+        const dx = weight * 0.035 * Math.sin(seconds * 1.1 - t * 3.2 + w.phase * 1.7);
         for (let j = 0; j <= w.sides; j++) {
           const n = (i * (w.sides + 1) + j) * 3;
-          attr.setXYZ(n / 3, w.rest[n], w.rest[n + 1] + dy, w.rest[n + 2] + dz);
+          attr.setXYZ(n / 3, w.rest[n] + dx, w.rest[n + 1] + dy, w.rest[n + 2] + dz);
         }
       }
       attr.needsUpdate = true;

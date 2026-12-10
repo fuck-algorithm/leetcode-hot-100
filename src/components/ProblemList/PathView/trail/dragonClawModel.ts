@@ -5,8 +5,24 @@ import { ellipsoidDistance, fieldNormal, sculptSurface, smoothUnion } from './dr
 
 type Point = [number, number, number];
 
-/** One fused shoulder/elbow/wrist/palm sculpt; three splayed fingers plus a thumb.
- * Local +X extends out of the body. All four digits have real 3D knuckles/pads. */
+/**
+ * 一条四肢：肩-肘-腕-掌是一段连续的肌肉雕塑，掌上四趾（三前一拇），
+ * 每趾有骨节、肉垫与弯钩爪。
+ *
+ * 局部坐标约定：
+ *   +X → 离开身体的方向（手臂伸展方向）
+ *   +Y → 屏幕上方
+ *   +Z → 朝向观众（掌面朝向）
+ *
+ * 这一版重做的是"骨相"：
+ *   1) 肩、肘、腕三个关节点真正在一条折线上（上臂外下、前臂更陡地向下），
+ *      不再是一条从肩直奔手掌的直筒；
+ *   2) 趾从掌缘的**腹侧**伸出、整体朝"外下方"张开，爪尖一律向下钩，
+ *      不再出现向上翘的趾；
+ *   3) 掌垫、趾垫移到掌的 +Z 面（朝向观众的那一侧），正面能看见肉垫；
+ *   4) 鳞片沿肢体主轴排、不再随机翻滚；
+ *   5) 手指上的肌腱贴着掌面走，不再有三根悬空的细线。
+ */
 export function createDragonLimb(completed: boolean) {
   const palette = dragonPalette(completed);
   const root = new THREE.Group();
@@ -26,7 +42,9 @@ export function createDragonLimb(completed: boolean) {
   scuteScale.envMapIntensity = 0.9;
   // 鳞片色相与身体同一条连续色带，不做逐片花斑。
   const cuff = new THREE.MeshStandardMaterial({ color: palette.flank, roughness: 0.55, metalness: 0.1 });
-  const padMat = new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.83, metalness: 0 });
+  // 肉垫不能是纯黑：黑色椭圆贴在金黄趾节上会读成"洞"。
+  // 用比皮肤深一档的暖褐，只做"压暗"，不做"镂空"。
+  const padMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(palette.dark).lerp(new THREE.Color(palette.flank), 0.45), roughness: 0.78, metalness: 0.04 });
   const horn = new THREE.MeshStandardMaterial({ color: palette.talon, roughness: 0.3, metalness: 0.1 });
   // 爪尖走顶点色渐变，材质底色必须为白，否则基色会和顶点色相乘、
   // 把"青铜根 → 象牙梢"整根压成黑钉。
@@ -43,23 +61,33 @@ export function createDragonLimb(completed: boolean) {
     parent.add(mesh);
     return mesh;
   };
-  const strand = (name: string, pts: Point[], radius: number, mat: THREE.Material, parent: THREE.Object3D = root) => {
-    const mesh = new THREE.Mesh(taperedTube(pts, radius, 30, 12), mat);
+  const strand = (name: string, pts: Point[], radius: number, mat: THREE.Material, parent: THREE.Object3D = root, segments = 30, sides = 12) => {
+    const mesh = new THREE.Mesh(taperedTube(pts, radius, segments, sides), mat);
     mesh.name = name;
     parent.add(mesh);
     return mesh;
   };
+  // 肩 / 肘 / 腕 / 掌：折线骨架。上臂先往外下，前臂更陡地下压，
+  // 掌再向前伸出——四条腿因此有了"关节感"，不再是一根软管。
+  const SHOULDER: Point = [0, 1, 0];
+  const ELBOW: Point = [11, -6, 2];
+  const WRIST: Point = [22, -15, 5.0];
+  const PALM: Point = [29, -21, 6.8];
+  const armAxis = new THREE.Vector3(...PALM).sub(new THREE.Vector3(...SHOULDER)).normalize();
   const muscles: number[][] = [
-    [-2, 0, 0, 9.4, 11.2, 8], [8, -5, 1, 12, 7.6, 7.4], [18, -13, 2, 8.2, 10, 7.4],
-    [19, -23, 4, 6.8, 9.5, 6.5], [29, -28, 7, 13, 6.5, 6],
-    [40, -27, 9, 10.5, 7.8, 5.8], [46, -26, 9, 10, 11.5, 5.6],
+    [1, 0, 0, 8.4, 7.4, 7.6],
+    [6, -3, 1, 6.6, 6.8, 6.6],
+    [11, -6, 2, 5.6, 6.4, 5.8],
+    [16, -11, 4, 5.0, 6.0, 5.2],
+    [22, -15, 6, 5.2, 5.4, 4.8],
+    [29, -21, 7.5, 6.4, 5.0, 4.6],
   ];
   const field = (x: number, y: number, z: number) => {
     let d = 1000;
     for (const m of muscles) d = smoothUnion(d, ellipsoidDistance(x, y, z, m[0], m[1], m[2], m[3], m[4], m[5]), 3.2);
     return d;
   };
-  const arm = new THREE.Mesh(sculptSurface(field, new THREE.Vector3(-14, -41, -12), new THREE.Vector3(59, 14, 20), 52), skinTint);
+  const arm = new THREE.Mesh(sculptSurface(field, new THREE.Vector3(-10, -32, -9), new THREE.Vector3(44, 10, 16), 56), skinTint);
   arm.name = 'fused-limb-sculpt';
   const grainSkin = (geometry: THREE.BufferGeometry) => {
     const p = geometry.getAttribute('position'), n = geometry.getAttribute('normal');
@@ -76,10 +104,10 @@ export function createDragonLimb(completed: boolean) {
     const light = new THREE.Color(palette.skinLight);
     for (let i = 0; i < p.count; i++) {
       const y = p.getY(i);
-      const t = THREE.MathUtils.clamp((y + 40) / 50, 0, 1);
+      const t = THREE.MathUtils.clamp((y + 46) / 56, 0, 1);
       const c = new THREE.Color(palette.skin).lerp(deep, (1 - t) * 0.55).lerp(light, t * 0.3);
-      // 关节褶处自然更深
-      const jointDark = Math.exp(-Math.pow((p.getX(i) - 19) / 4, 2)) + Math.exp(-Math.pow((p.getX(i) - 40) / 4, 2));
+      // 肘、腕两处关节褶自然更深
+      const jointDark = Math.exp(-Math.pow((p.getX(i) - 13) / 3.5, 2)) + Math.exp(-Math.pow((p.getX(i) - 28) / 3.5, 2));
       c.lerp(deep, Math.min(0.45, jointDark * 0.4));
       colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
     }
@@ -88,18 +116,30 @@ export function createDragonLimb(completed: boolean) {
   grainSkin(arm.geometry);
   root.add(arm);
   // Semantic landmarks retain their actual bone/joint positions, not decorative balls.
-  for (const [name, p] of [['upper-arm', [8, -5, 1]], ['forearm', [29, -28, 7]], ['palm', [46, -26, 9]]] as [string, Point][]) {
+  for (const [name, p] of [['upper-arm', ELBOW], ['forearm', WRIST], ['palm', PALM]] as [string, Point][]) {
     const bone = new THREE.Object3D(); bone.name = name; bone.position.set(...p); root.add(bone);
   }
-  part('palm-pad', [46, -26, 4.4], [9, 10.2, 2], padMat);
-  // Raised tendons track metacarpals into individual digits rather than ring armour.
-  for (let i = 0; i < 3; i++) strand('extensor-tendon', [[26, -26 + i * 2, 12], [38, -25 + (i - 1) * 3, 14], [51, -25 + (i - 1) * 7, 13]], 0.65, scute);
+  // 掌垫：贴在掌的 +Z 面（朝观众），正面能看见一块深色肉垫
+  part('palm-pad', [PALM[0] - 1, PALM[1] - 1, 9.2], [4.8, 3.4, 1.2], padMat);
+  // 腕部内侧的第二块小垫
+  part('wrist-pad', [19, -12, 9.6], [2.7, 2.2, 0.9], padMat);
+  // 掌背的肌腱：贴着手背表面走，从腕到每个趾基，粗细明显小于旧版，
+  // 不再像三根悬空的细线。
   const digitSpecs: { base: Point; rotation: number; length: number }[] = [
-    { base: [49, -18, 10], rotation: 0.38, length: 25 },
-    { base: [52, -25, 10], rotation: -0.04, length: 29 },
-    { base: [49, -33, 9], rotation: -0.47, length: 23 },
-    { base: [38, -34, 8], rotation: -1.35, length: 19 },
+    // 三个前趾：从掌的外缘向前下方张开
+    { base: [35.2, -18.8, 8.6], rotation: -0.18, length: 19 },
+    { base: [36.0, -21.4, 8.6], rotation: -0.48, length: 22 },
+    { base: [34.0, -23.6, 8.0], rotation: -0.8, length: 18 },
+    // 拇趾：从掌的内缘（靠近身体）向下后方挑起，与前趾相对
+    { base: [24.0, -21.6, 6.8], rotation: -1.55, length: 15 },
   ];
+  for (let i = 0; i < 3; i++) {
+    const theta = -0.15 - i * 0.3;
+    const x1 = WRIST[0] + 3, y1 = WRIST[1] - 3, z1 = 10.4;
+    const x2 = digitSpecs[i].base[0], y2 = digitSpecs[i].base[1], z2 = digitSpecs[i].base[2] + 1.2;
+    strand('extensor-tendon', [[x1, y1 + i * 1.3, z1], [(x1 + x2) / 2, (y1 + y2) / 2 + i * 0.6, (z1 + z2) / 2 + 0.2], [x2, y2, z2]], 0.42, crease, root, 20, 8);
+    void theta;
+  }
   const digits: THREE.Group[] = [];
   const digitFields: ((x: number, y: number, z: number) => number)[] = [];
   digitSpecs.forEach((spec, i) => {
@@ -120,44 +160,57 @@ export function createDragonLimb(completed: boolean) {
     toe.name = `toe-${i}`;
     grainSkin(toe.geometry);
     digit.add(toe);
-    part('digital-pad', [l * 0.58, -4.6, -3.2], [l * 0.27, 2.7, 1.7], padMat, digit);
+    // 趾垫：贴在趾的 +Z 面（看到的那一侧），让趾不是一根光滑的管子
+    part('digital-pad', [l * 0.56, -4.2, 4.35], [l * 0.2, 1.7, 0.55], padMat, digit);
+    part('digital-pad-2', [l * 0.34, -1.8, 4.5], [l * 0.13, 1.2, 0.45], padMat, digit);
     // Tapered hooked keratin claw is elliptic, with a dorsally raised ridge.
-    const talonPts: Point[] = [[l * 0.91, -6.5, -1.5], [l + 4, -8.5, 0], [l + 7, -14, 0.5], [l + 5, -21, -1.7], [l, -24, -3]];
-    const talon = strand(`curved-talon-${i}`, talonPts, 3.6, horn, digit);
+    // 爪尖全部向下收钩（-Y），并略微向掌心回弯（-Z），从正面看是一排尖钩。
+    const talonPts: Point[] = [[l * 0.9, -6.3, -1.2], [l + 4.5, -9.6, 0], [l + 5.5, -14.5, 0.3], [l + 2, -18.8, -1.4], [l - 1, -20.4, -2.5]];
+    const talon = strand(`curved-talon-${i}`, talonPts, 2.7, horn, digit);
     talon.scale.z = 0.76;
-    // 爪尖由根到梢的**渐变**：根深、腹侧一道浅色磨痕，先是一根黑钉。
+    // 爪尖由根到梢的**渐变**：根深青铜，腹侧一道浅色磨痕，梢端象牙白。
     {
       const colors: number[] = [];
       // 与 strand() 里的 taperedTube(pts, radius, 30, 12) 对齐：顶点数 (30+1)*(12+1)
       const seg = 30, sides = 12;
-      // 根段不再是近黑：暗褐先提到暖青铜，再从 1/4 处开始向象牙金过渡，
-      // 远看是一只"青铜钩"，近看才有骨白爪尖，而不是四根黑钉。
-      const root = new THREE.Color(palette.talon).lerp(new THREE.Color('#8a5a2a'), 0.5);
+      const rootColor = new THREE.Color(palette.talon).lerp(new THREE.Color('#8a5a2a'), 0.5);
       const tip = new THREE.Color(palette.talonTip);
       for (let r = 0; r <= seg; r++) {
         const t = r / seg;
-        const c = root.clone().lerp(tip, THREE.MathUtils.smoothstep(t, 0.22, 0.94));
-        for (let j = 0; j <= sides; j++) colors.push(c.r, c.g, c.b);
+        // 底侧（sin(a) < 0）更浅：那是爪与地面磨出的浅痕
+        const c = rootColor.clone().lerp(tip, THREE.MathUtils.smoothstep(t, 0.12, 0.9));
+        for (let j = 0; j <= sides; j++) {
+          const a = j / sides * Math.PI * 2;
+          const wear = 1 + 0.1 * Math.max(0, -Math.sin(a)) * t;
+          colors.push(Math.min(1, c.r * wear), Math.min(1, c.g * wear), Math.min(1, c.b * wear));
+        }
       }
       talon.geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
       (talon.material as THREE.MeshStandardMaterial).vertexColors = true;
     }
-    strand('talon-ridge', talonPts.map(([x, y, z]) => [x, y + 0.25, z + 1.7]), 0.65, tipMat, digit);
-    part('nail-cuticle', [l * 0.9, -6.1, -1.4], [3.3, 3.1, 3], scute, digit);
-    for (const joint of [0.32, 0.66]) {
-      const x = l * joint, y = -joint * 5;
-      strand('joint-fold', [[x - 1, y - 3.5, 1.8], [x, y, 4], [x + 1, y + 3.1, 2]], 0.35, crease, digit);
+    strand('talon-ridge', talonPts.map(([x, y, z]) => [x, y + 0.3, z + 1.5]), 0.5, tipMat, digit, 30, 8);
+    part('nail-cuticle', [l * 0.88, -5.9, -1.1], [2.9, 2.8, 2.6], scute, digit);
+    // 关节褶：每一节骨节处横向压一根深色褶线，趾不再是光滑香肠
+    for (const joint of [0.3, 0.62]) {
+      const x = l * joint, y = -joint * 5.4;
+      strand('joint-fold', [[x - 1, y - 2.6, 3.4], [x, y, 4.6], [x + 1, y + 2.2, 3.6]], 0.22, crease, digit, 20, 8);
     }
     digits.push(digit);
   });
   const shield = scaleGeometry(completed);
   const dummy = new THREE.Object3D();
-  const zAxis = new THREE.Vector3(0, 0, 1);
   const transforms: THREE.Matrix4[] = [];
-  // 鳞板更密、更小：之前 4×4 的格距配 2.2×2.8 的板，远看是一串大黄斑；
-  // 缩小到 2.6 格距、1.6×2.0 的板，才读成"覆瓦"。
-  for (let row = 0; row < 24; row++) for (let col = 0; col < 17; col++) {
-    const x = -8 + row * 2.6, y = -37 + col * 2.6 + (row % 2) * 1.3;
+  // 鳞板沿肢体主轴排布：+Y 沿肢体方向、+X 横跨体表、+Z 为法线。
+  // 旧版只对齐法线再 rotateZ，鳞片的朝向在世界里是随机的，远看是一串黄斑。
+  const scuteBasis = (p: THREE.Vector3, normal: THREE.Vector3) => {
+    const yAxis = armAxis.clone().addScaledVector(normal, -armAxis.dot(normal));
+    if (yAxis.lengthSq() < 1e-4) yAxis.set(0, -1, 0);
+    yAxis.normalize();
+    const xAxis = new THREE.Vector3().crossVectors(yAxis, normal).normalize();
+    return new THREE.Matrix4().makeBasis(xAxis, yAxis, normal);
+  };
+  for (let row = 0; row < 22; row++) for (let col = 0; col < 15; col++) {
+    const x = -7 + row * 2.0, y = -26 + col * 2.0 + (row % 2) * 1.0;
     // Project each scute onto the fused skin; no loose scales hanging in space.
     let z = 25;
     let hit = false;
@@ -167,13 +220,12 @@ export function createDragonLimb(completed: boolean) {
       z -= Math.max(0.04, d * 0.65);
       if (z < -2) break;
     }
-    if (!hit || (x < 21 && y < -25)) continue;
+    if (!hit || (x < 13 && y < -17)) continue;
     const p = new THREE.Vector3(x, y, z);
     const normal = fieldNormal(field, p);
     dummy.position.copy(p).addScaledVector(normal, 0.03);
-    dummy.quaternion.setFromUnitVectors(zAxis, normal);
-    dummy.rotateZ(-Math.PI / 2);
-    dummy.scale.set(1.55, 1.95, 0.6);
+    dummy.quaternion.setFromRotationMatrix(scuteBasis(p, normal));
+    dummy.scale.set(1.25, 1.9, 0.5);
     dummy.updateMatrix(); transforms.push(dummy.matrix.clone());
   }
   const plating = new THREE.InstancedMesh(shield, scuteScale, transforms.length);
@@ -184,13 +236,13 @@ export function createDragonLimb(completed: boolean) {
     plating.setColorAt(i, limbTint.clone().multiplyScalar(0.94 + 0.06 * Math.sin(i * 1.7)));
   });
   root.add(plating);
-  strand('wrist-pigment-fold', [[31, -32, 10], [35, -27, 13], [38, -23, 12]], 0.9, cuff);
-  strand('wrist-pigment-fold', [[34, -33, 10], [38, -28, 14], [41, -23, 13]], 0.65, cuff);
+  strand('wrist-pigment-fold', [[19, -19, 9.2], [22, -15, 11.0], [25, -11, 10.2]], 0.6, cuff, root, 20, 8);
+  strand('wrist-pigment-fold', [[22, -20, 9.2], [25, -16, 11.6], [28, -11, 10.8]], 0.4, cuff, root, 20, 8);
   digits.forEach((digit, i) => {
     const matrices: THREE.Matrix4[] = [];
-    for (let row = 0; row < 5; row++) for (let col = 0; col < 2; col++) {
-      const x = 2 + row * digitSpecs[i].length / 5;
-      const y = -row * 0.95 + (col ? 1.6 : -1.6);
+    for (let row = 0; row < 6; row++) for (let col = 0; col < 2; col++) {
+      const x = 2 + row * digitSpecs[i].length / 6;
+      const y = -row * 0.9 + (col ? 1.5 : -1.5);
       let z = 9, hit = false;
       for (let step = 0; step < 55; step++) {
         const distance = digitFields[i](x, y, z);
@@ -202,9 +254,8 @@ export function createDragonLimb(completed: boolean) {
       const p = new THREE.Vector3(x, y, z);
       const normal = fieldNormal(digitFields[i], p);
       dummy.position.copy(p).addScaledVector(normal, 0.015);
-      dummy.quaternion.setFromUnitVectors(zAxis, normal);
-      dummy.rotateZ(-Math.PI / 2);
-      dummy.scale.set(1.65, 2.3, 0.65);
+      dummy.quaternion.setFromRotationMatrix(scuteBasis(p, normal));
+      dummy.scale.set(0.95, 1.35, 0.4);
       dummy.updateMatrix(); matrices.push(dummy.matrix.clone());
     }
     const plates = new THREE.InstancedMesh(shield, scuteScale, matrices.length);
@@ -226,7 +277,8 @@ export function animateDragonClaw(root: THREE.Group, seconds: number, phase: num
   const digits = root.userData.digits as THREE.Group[];
   const rest = root.userData.digitRest as number[];
   digits.forEach((digit, i) => {
-    digit.rotation.z = rest[i] + Math.sin(seconds * 0.85 + phase + i * 0.35) * 0.035;
-    digit.rotation.y = Math.sin(seconds * 0.85 + phase + i * 0.3) * 0.045;
+    // 趾的抓握动作：绕掌心小幅张合，幅度很小，避免四趾在屏幕上"乱甩"
+    digit.rotation.z = rest[i] + Math.sin(seconds * 0.85 + phase + i * 0.35) * 0.03;
+    digit.rotation.y = Math.sin(seconds * 0.85 + phase + i * 0.3) * 0.035;
   });
 }

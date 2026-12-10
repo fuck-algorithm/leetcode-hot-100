@@ -416,20 +416,35 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       t += 0.003;
     }
     const p = curve.getPointAt(t);
-    const tangent = curve.getTangentAt(t);
+    // 切线**越往下越要取长**（蛇尾向下走的路径上，切线方向是"向下"的），
+    // 这里统一取"朝屏幕上方"的切向，side / outward 的符号才不会在
+    // 上升段与下降段之间翻转。
+    const rawTangent = curve.getTangentAt(t);
+    const tangent = rawTangent.clone().multiplyScalar(rawTangent.y > 0 ? -1 : 1);
     const side = new THREE.Vector3(-tangent.y, tangent.x, 0).normalize();
     const r = radiusAt(t);
     const leg = createDragonLimb(completed);
-    // 手臂伸展方向：侧向为主（1.55），略向下（0.46）、略朝头/尾（0.3），
-    // 再带 0.3 朝向观众——像爬行动物那样向外下方撑开，而不是贴在体侧。
-    const outward = side.clone().multiplyScalar(sign * 1.55)
-      .addScaledVector(DOWN, 0.46)
-      .addScaledVector(tangent, foreHind * 0.3)
-      .addScaledVector(TOWARD, 0.3)
+    // 手臂伸展方向：**向外偏下**撑开（外 0.62 : 下 0.8），再略带一点朝后。
+    // 关键是外向分量由 sign 决定：左右两条腿分别朝身体两侧伸出去，
+    // 而不是都垂到身体正下方（都朝下时两条腿在屏幕上会重叠成一只）。
+    // 爪从**腹侧**（朝屏幕下方的那一侧）伸出来，向侧下方张开。
+    // 这条 2D 路径上的龙是"侧游"的：腿若挂在身体左右两侧的正中，
+    // 屏幕上就是四只手平举在腰边；挂在腹缘才读成"爪"。
+    // 每条腿朝"自己那一侧的侧下方"张开（左右对称的人字形），
+    // 而不是两条腿都垂在腹中线——都朝下时两腿在屏幕上会叠成一只爪。
+    const outward = side.clone().multiplyScalar(sign * 1.05)
+      .addScaledVector(DOWN, 0.62)
+      .addScaledVector(tangent, -foreHind * 0.28)
+      .addScaledVector(TOWARD, 0.16)
       .normalize();
-    // 肩点：体表外侧 r*1.5，再沿 outward 退 10px，让肩球正好压在体表上。
-    leg.position.copy(p).addScaledVector(side, sign * r * 1.5).addScaledVector(outward, -10);
-    leg.position.z += 3;
+    // 肩点：落在腹缘偏自己那一侧（DOWN 为主、side 0.62），左右各分开一段，
+    // 两腿因此各有清晰的轮廓。
+    const shoulderAnchor = side.clone().multiplyScalar(sign * 0.62).addScaledVector(DOWN, -0.78).normalize();
+    leg.position.copy(p).addScaledVector(shoulderAnchor, r * 0.98).addScaledVector(outward, -3);
+    // 肢体整体压到身体**正面**（+Z，朝向观众那一侧）：
+    // 截面半径 r 在 13~20 之间，若把腿放在 z≈1，整条腿会被身体正面遮住，
+    // 屏幕上只剩爪尖从轮廓边缘探出来。
+    leg.position.z += r * 0.55;
     // 基向量约束：局部 -Y 是**手指方向**（爪尖朝屏幕下），局部 +Y 取屏幕上方；
     // 局部 +X 是手臂方向；+Z 是掌面法线。用 x×y 补 Z 轴：
     //   右手（sign=+1）算出的 +Z 朝观众，直接用；
@@ -441,7 +456,7 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const xAxis = outward.clone();
     const zAxis = new THREE.Vector3().crossVectors(xAxis, yAxis).normalize();
     leg.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
-    const scale = layout.width < 560 ? 0.86 : 1.16;
+    const scale = layout.width < 560 ? 0.82 : 1.12;
     if (sign < 0) leg.scale.set(scale, scale, -scale);   // 左手 = 右手镜像
     else leg.scale.setScalar(scale);
     root.add(leg);

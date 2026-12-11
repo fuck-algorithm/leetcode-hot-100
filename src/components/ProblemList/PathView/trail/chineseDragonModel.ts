@@ -752,7 +752,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     // 眼裂露在眶口，眶外的球面被睑皮盖住，不再是一颗贴在脸上的玻璃球。
     eye.position.set(s * 0.66, 0.66, 0.33);
     eye.scale.setScalar(1.0);
-    eye.rotation.y = s * 0.5;
+    // 眼球光轴朝正前方（只留很小外张，保持立体感）。
+    // 之前 ±0.5 rad（≈29°）外张，正面看两只瞳各看一边，整张脸读成"斗鸡眼/外斜视"。
+    // 瞳孔的"聚焦感"不靠眼球旋转，而由 iris-tracking 组沿 x 方向朝内偏一点实现。
+    eye.rotation.y = s * 0.07;
     head.add(eye);
     eyes.push(eye);
     eyePivots.push(0.55);

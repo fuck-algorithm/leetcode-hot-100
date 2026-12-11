@@ -19,6 +19,11 @@ model.root.traverse(obj => {
 model.root.updateMatrixWorld(true);
 const eye = model.root.getObjectByName('eye');
 const world = eye.getWorldPosition(new THREE.Vector3());
+// 沿眼睛自身的朝前方向（局部 +Z）与向上方向（局部 +Y）取世界向量，
+// 这样相机是正对眼球的"正面"，而不是从世界坐标侧面看。
+const forward = new THREE.Vector3(0, 0, 1).applyQuaternion(eye.getWorldQuaternion(new THREE.Quaternion()));
+const up = new THREE.Vector3(0, 1, 0).applyQuaternion(eye.getWorldQuaternion(new THREE.Quaternion()));
+const right = new THREE.Vector3().crossVectors(up, forward).normalize();
 const serialized = model.root.toJSON();
 require.extensions['.ts'] = original;
 (async () => {
@@ -32,7 +37,7 @@ require.extensions['.ts'] = original;
     await page.setViewport({ width: 800, height: 800 });
     await page.setContent('<html><body style="margin:0;background:#f5f3ec"></body></html>');
     await page.addScriptTag({ path: path.join(path.dirname(require.resolve('three')), 'three.js') });
-    await page.evaluate(({ data, world }) => {
+    await page.evaluate(({ data, world, forward, up, right }) => {
       const THREE = window.THREE;
       const renderer = new THREE.WebGLRenderer({ antialias: true });
       renderer.setSize(800, 800);
@@ -68,17 +73,29 @@ require.extensions['.ts'] = original;
       scene.environment = pmrem.fromScene(env, 0.03).texture;
       const head = new THREE.ObjectLoader().parse(data); scene.add(head);
       const target = new THREE.Vector3(world.x, world.y, world.z);
+      const F = new THREE.Vector3(forward.x, forward.y, forward.z).normalize();
+      const U = new THREE.Vector3(up.x, up.y, up.z).normalize();
+      const R = new THREE.Vector3(right.x, right.y, right.z).normalize();
       const camera = new THREE.PerspectiveCamera(24, 1, 0.05, 2000);
       window.__eyeView = (ax, ay, dist) => {
-        camera.position.set(target.x + Math.sin(ax) * dist * Math.cos(ay), target.y + Math.sin(ay) * dist, target.z + Math.cos(ax) * dist * Math.cos(ay));
+        // ax = 绕竖轴转（左右），ay = 俯仰（上下）；0,0 即正对眼球
+        const dir = F.clone().applyAxisAngle(U, ax).applyAxisAngle(R, ay);
+        camera.position.copy(target).addScaledVector(dir, dist);
+        camera.up.copy(U);
         camera.lookAt(target);
         renderer.render(scene, camera);
       };
-    }, { data: serialized, world });
+    }, {
+      data: serialized, world,
+      forward: { x: forward.x, y: forward.y, z: forward.z },
+      up: { x: up.x, y: up.y, z: up.z },
+      right: { x: right.x, y: right.y, z: right.z },
+    });
     for (const [name, ax, ay, dist] of [
-      ['front', 0.52, 0.06, 0.95],
-      ['three-quarter', 0.9, 0.14, 1.0],
-      ['profile', 1.32, 0.1, 1.0],
+      ['front', 0, 0, 0.95],
+      ['three-quarter', 0.5, 0.12, 1.0],
+      ['profile', 1.05, 0.1, 1.0],
+      ['top', 0, 0.55, 1.0],
     ]) {
       await page.evaluate((ax, ay, d) => window.__eyeView(ax, ay, d), ax, ay, dist);
       await page.screenshot({ path: path.join(output, `eye-study-${name}.png`) });

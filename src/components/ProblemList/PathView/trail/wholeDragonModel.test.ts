@@ -66,8 +66,14 @@ it('shares a single continuous tail/body/neck and a stable head socket with four
   }, false);
   expect(model.legs).toHaveLength(4);
   expect(model.root.getObjectByName('continuous-tail-body-neck')).toBeDefined();
-  expect(model.root.getObjectByName('continuous-dorsal-sail')).toBeDefined();
-  expect(model.root.getObjectByName('solid-caudal-fin')).toBeDefined();
+  const mane = model.root.getObjectByName('dorsal-flame-mane') as THREE.InstancedMesh;
+  expect(mane).toBeDefined();
+  // 背脊鬃必须有体积且足够密：一束火舌沿脊线排开，而不是稀疏几个尖刺
+  expect(mane.count).toBeGreaterThan(60);
+  expect(mane.geometry.getAttribute('color')).toBeDefined();
+  const plumes = model.root.getObjectByName('caudal-flame-plumes') as THREE.InstancedMesh;
+  expect(plumes).toBeDefined();
+  expect(plumes.count).toBeGreaterThanOrEqual(9);
   expect((model.root.getObjectByName('body-geometric-scales') as THREE.InstancedMesh).count).toBeGreaterThan(120);
   // 鳞片要是一枚枚"片"而不是满身细条纹：同一排的鳞片数不能太多
   expect(model.root.getObjectByName('dorsal-fin-bone-rays')).toBeUndefined();

@@ -34,6 +34,7 @@ require.extensions['.ts'] = original;
     page.on('pageerror', error => errors.push(error.message));
     await page.setViewport({ width: 680, height: 680 });
     await page.setContent('<html><body style="margin:0;background:#fff"></body></html>');
+    await page.evaluate((hide, yaw) => { window.__hide = hide; window.__yaw = yaw; }, (process.env.DRAGON_HIDE || '').split(',').filter(Boolean), Number(process.env.DRAGON_YAW || 0));
     await page.addScriptTag({ path: path.join(path.dirname(require.resolve('three')), 'three.js') });
     await page.evaluate(({ data }) => {
       const THREE = window.THREE;
@@ -71,9 +72,19 @@ require.extensions['.ts'] = original;
       const pmrem = new THREE.PMREMGenerator(renderer);
       scene.environment = pmrem.fromScene(env, 0.03).texture;
       const root = new THREE.ObjectLoader().parse(data);
+      for (const name of (window.__hide || [])) { const o = root.getObjectByName(name); if (o) o.visible = false; }
       scene.add(root);
       const camera = new THREE.OrthographicCamera(0, 680, 0, -680, 0.1, 5000);
       camera.position.z = 2000;
+      // 默认保持生产正交正面视角；DRAGON_YAW 给一个绕 Y 轴的转台，
+      // 让审阅能看见身体的横截面（否则永远只看到一条正面带子）。
+      const yaw = Number(window.__yaw || 0);
+      const rootGroup = new THREE.Group();
+      rootGroup.add(root);
+      root.position.set(-340, 0, 0);
+      rootGroup.rotation.y = yaw;
+      rootGroup.position.set(340, 0, 0);
+      scene.add(rootGroup);
       window.__view = (cx, cy, half) => {
         camera.left = cx - half; camera.right = cx + half;
         camera.top = -(cy - half); camera.bottom = -(cy + half);
@@ -81,6 +92,9 @@ require.extensions['.ts'] = original;
       };
       window.__loaded = true;
     }, { data: serialized });
+
+    // hidden objects are resolved before __view; rebuild is not needed because
+    // we set __hide then re-render each shot.
     const shots = [['scale-a', 320, 470, 90], ['scale-b', 350, 560, 70], ['scale-c', 300, 640, 90], ['leg-close', 300, 700, 80]];
     for (const [name, cx, cy, half] of shots) {
       await page.evaluate((cx, cy, half) => window.__view(cx, cy, half), cx, cy, half);

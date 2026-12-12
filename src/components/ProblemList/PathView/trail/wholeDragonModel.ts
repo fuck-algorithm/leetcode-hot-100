@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { createChineseDragonModel, scaleGeometry } from './chineseDragonModel';
+import { createChineseDragonModel, scaleGeometry, taperedTube } from './chineseDragonModel';
 import { dragonPalette, dragonBodyScalePigment } from './dragonPalette';
 import { samplePathPoints } from './spine';
 import { createDragonLimb, animateDragonClaw } from './dragonClawModel';
@@ -45,6 +45,12 @@ export function sweptDragonBody(
       const toward = (Math.sin(a) + 1) / 2;
       const c = dorsal.clone().lerp(belly, 0.08 + toward * 0.72);
       c.lerp(flank, Math.abs(Math.cos(a)) * 0.22);
+      // 轮廓边缘压暗：正交镜头下身体是一根竖直的带子，只有两侧剪影能读出
+      // 圆柱体积。剪影附近（|cos a| → 1）向深琥珀过渡，正面正中保持蜂蜜金，
+      // 这条明暗差就是"一条有厚度的身体"和"一条扁平飘带"的全部区别。
+      c.lerp(dorsal, Math.pow(Math.abs(Math.cos(a)), 2.6) * 0.42);
+      // 背半侧（sin a < 0）整体再压一档，避免背面和正面同样亮
+      if (Math.sin(a) < 0) c.multiplyScalar(0.9);
       // 靠近颈根（t → 1）皮肤向龙头的深金色过渡，避免"奶油脖子 + 金脸"的接缝
       const neckBlend = THREE.MathUtils.smoothstep(t, 0.8, 1);
       c.lerp(headGold, neckBlend * 0.42);
@@ -68,9 +74,13 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   const root = new THREE.Group();
   root.name = 'whole-volumetric-dragon';
   const palette = dragonPalette(completed);
-  const skin = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.46, metalness: 0.2, envMapIntensity: 0.7 });
-  const scaleMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.3, metalness: 0.42, side: THREE.DoubleSide, envMapIntensity: 1.0 });
-  const belly = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.46, metalness: 0.16, envMapIntensity: 0.75 });
+  // 皮肤/鳞片的粗糙度必须往上抬：正交镜头下身体是一根竖直圆柱，
+  // roughness 0.3~0.46 + 金属度 0.2~0.42 会在正中生成一条极窄的镜面高光，
+  // 这条高光把身体切成"上暗 / 中亮白 / 下暗"三段——远看像一条奶油色飘带。
+  // 抬到 0.58/0.62 后高光变成宽而柔的受光面，配合剪影压暗，整根才是圆柱。
+  const skin = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.6, metalness: 0.14, envMapIntensity: 0.62 });
+  const scaleMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.56, metalness: 0.3, side: THREE.DoubleSide, envMapIntensity: 0.8 });
+  const belly = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.62, metalness: 0.12, envMapIntensity: 0.6 });
   const finMat = new THREE.MeshStandardMaterial({ color: palette.fin, roughness: 0.54, metalness: 0.14, side: THREE.DoubleSide, envMapIntensity: 0.7 });
   const points: THREE.Vector3[] = [];
   for (const d of layout.paths) for (const p of samplePathPoints(d, 7)) {
@@ -112,12 +122,16 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   body.name = 'continuous-tail-body-neck';
   body.receiveShadow = true;
   root.add(body);
-  // 鳞片密度：之前每 6.2px 一排、每排 12 列，结果是满身细密条纹（像蛇皮）。
-  // 现在每 4.6px 一排、每排 19 片，紧密铺满背侧约 3/4 圈，
-  // 腹部留给腹甲——密到相邻鳞片互相搭接，皮肤根本露不出来。
+  // 鳞片密度：每 6px 一排、每排 13 片。
+  // 上一版每排 17 片、单片宽 10.8px（2×0.34r），横向压了 3 列，
+  // 远看就并成一条条横向"档"——这是整根身体读成梯子/蜈蚣节的原因。
+  // 现在每排 13 片，单片横宽 ≈ 6px（略盖住 4.8px 的列距），
+  // 纵向 8.4px（压过 6px 排距 2px），横向只搭一道边：覆瓦但不并档。
+  // 奇偶排错开半列，缝隙走砖墙斜线，不再连成贯通横沟。
   const scaleGeo = scaleGeometry(completed);
-  const rows = Math.ceil(length / 4.6);
-  const perRow = 19;
+  const rows = Math.ceil(length / 6);
+  const perRow = 13;
+  const columnSpacingAngle = (1.32 * Math.PI) / (perRow - 1);
   // 每排额外 6 枚腹侧边鳞（每侧 3 枚），盖住腹甲与背侧鳞的接缝
   const lateralPerRow = 6;
   const lateralBase = (rows + 1) * perRow;
@@ -142,22 +156,30 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const r = radiusAt(t);
     for (let j = 0; j < perRow; j++) {
       // 只覆盖背侧约 3/4 圈（角度从 -0.66π 到 +0.66π），腹侧留给腹甲
-      const angle = (-0.66 + (j / (perRow - 1)) * 1.32) * Math.PI + ((i % 2) ? 0.035 : -0.035);
+      // 奇偶排各错开半列，鳞缝走砖墙斜线而不是连成横向长沟。
+      const angle = (-0.66 + (j / (perRow - 1)) * 1.32) * Math.PI + ((i % 2) ? columnSpacingAngle * 0.5 : 0);
       const normal = side.clone().multiplyScalar(Math.cos(angle)).addScaledVector(posZ, Math.sin(angle));
       dummy.position.copy(surfaceAt(p, side, angle, r)).addScaledVector(normal, 0.02);
       // Y axis points along spine; Z along the radial normal (no Frenet flips).
       const xAxis = new THREE.Vector3().crossVectors(tangent, normal).normalize();
       const yAxis = new THREE.Vector3().crossVectors(normal, xAxis).normalize();
       dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, normal));
-      // 一枚鳞：横向略宽，纵向沿脊线**短**一点（鳞是"片"不是"刺"）；
-      // 纵向长度超过排距（4.6px）形成搭接，但厚度压到 0.35——
-      // 原 2.4 的厚度会让每枚鳞翻起成一个高耸的斜面，整片身体就满是尖刺阴影。
-      dummy.scale.set(Math.max(0.34, r * 0.6), 5.6, 0.35);
+      // 一枚鳞：横宽 ≈ 1.05 个列距（只搭一道边），纵长 ≈ 1.4 个排距。
+      // X 缩放 = 0.22r：几何横向半宽 0.8，放大后整片约 5.5px，
+      // 正好盖住 r≈16 处 5.5px 的列距——相邻只压一道缝，不会并成横档。
+      // Y 缩放 8.4/2 ≈ 4.2（几何纵向半宽 1.0）：整片 8.4px，压过 6px 排距 2.4px。
+      // Z 是浮雕高度：几何圆顶只有 0.11 单位，Z=3.0 算出 ≈0.33px 起伏；
+      // 上一版 5.2 会让每片都翻成玻璃珠，在近景里读成"玉米粒"。
+      dummy.scale.set(Math.max(0.18, r * 0.22), 4.2, 3.0);
       dummy.updateMatrix();
       scales.setMatrixAt(i * perRow + j, dummy.matrix);
       // 色带位置用鳞片所在截面的 toward（a=π/2 为腹面，a=-π/2 为背脊）
       const toward = (Math.sin(angle) + 1) / 2;
       const tint = dragonBodyScalePigment(completed, toward, i * perRow + j, t);
+      // 鳞片同样按径向位置压暗：剪影处的鳞要比正面亮部暗一档，
+      // 否则整根身体在照片里是一块均匀的金色贴纸。
+      tint.multiplyScalar(0.8 + 0.2 * Math.pow(Math.max(0, Math.sin(angle)), 0.7));
+      if (Math.sin(angle) < 0) tint.multiplyScalar(0.88);
       // 稀疏点缀：极少数背侧鳞片泛一点玉青/亮金，像老龙的包浆。
       // 用散列挑选而不是周期取模，落点不成条纹；比例控制在 3%/2% 以内，
       // 远看仍是一条连续金鳞，近看才有零星的玉与高光。
@@ -178,7 +200,7 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
         const xAxis = new THREE.Vector3().crossVectors(tangent, normal).normalize();
         const yAxis = new THREE.Vector3().crossVectors(normal, xAxis).normalize();
         dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, normal));
-        dummy.scale.set(Math.max(0.22, r * 0.5), 3.2, 2.0);
+        dummy.scale.set(Math.max(0.2, r * 0.34), 8.2, 2.6);
         dummy.updateMatrix();
         // 每排 6 枚：紧跟在主鳞块之后（见 InstancedMesh 容量分配）
         const lateralIndex = lateralBase + i * lateralPerRow + (sgn > 0 ? 3 : 0) + k;
@@ -196,10 +218,14 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const plateY = new THREE.Vector3().crossVectors(normal, plateX).normalize();
     dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(plateX, plateY, normal));
     dummy.rotateZ(Math.PI / 2);
-    // 横向铺满腹面、纵向几乎相连：腹鳞是**宽横板**，一节压一节，
-    // 读成一条连续的奶油色腹甲，而不是一排间距很大的横档。
-    // 宽度必须盖住鳞片未覆盖的腹面缺口带（约 ±28°），否则中间会露出一条皮肤缝。
-    dummy.scale.set(r * 1.18, r * 0.62, 0.9);
+    // 腹面横向铺满（宽度必须盖住背侧鳞未覆盖的 ±28° 缺口），
+    // 但**纵向只留 1.25 倍排距**：上一版给到 r*0.62（≈3 倍排距），
+    // 20 多片互相压满，中心就成了没有任何分节的奶油色宽带——
+    // 正交镜头正对着腹面，这条带正是"飘带/面条"读感的真正来源。
+    // 现在每节腹板边缘都露出来，连同鳞缘压暗读成一列真实的腹鳞。
+    // Z 抬到 2.2：腹甲同样要有浮雕起伏，但远低于鳞片，
+    // 免得腹面变成一排鼓起的枕头。
+    dummy.scale.set(r * 1.2, 7.2, 2.2);
     dummy.updateMatrix();
     plates.setMatrixAt(i, dummy.matrix);
     // 腹甲配色：中央亮、两侧收暗，向尾部渐浅，与背侧金鳞形成明确分区。
@@ -216,172 +242,251 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   scales.receiveShadow = true;
   root.add(scales, plates);
   /**
-   * 背鳍：沿龙身**背侧**那一边（屏幕上朝上的那一侧）铺开的一条连续鳍膜。
+   * 背脊鬃：沿龙身背缘（**模型 +Y = 屏幕上方**）排列的一排火焰状鬃。
    *
-   * 上一版把鳍铺在侧面法线 side 上（side 是曲线的法线，指向 x/y 方向），
-   * 于是鳍立在身体侧面，从正面（相机沿 -Z 看）根本看不见，
-   * 只看到身体边缘一圈小凸起。真正的背鳍应该站在**屏幕平面内的上缘**——
-   * 也就是 -y 方向。这里的 "背" 取 (0,-1,0)，因为画布 y 轴向下。
+   * 历史问题：
+   *   1) 最早是一条连续鳍膜 + |sin| 高度函数，侧面看是等距同形的三角锯齿；
+   *   2) 后来改成锥形管，但把 (0,-1,0) 当成"屏幕上方"——那个方向其实是
+   *      屏幕下方，整排鬃倒伏贴体，读成体侧的一溜红刺；
+   *   3) 根点又用错符号落到剪影下缘，尖朝上长时钻进身体里被遮挡。
+   *
+   * 现行做法：
+   *   - 几何：taperedTube 带 -X 后掠弧线的火舌，有截面、正背面都有实体轮廓；
+   *   - 根部：投影上缘（弯段）连续收敛到前表面中线（竖直段）；
+   *   - 深度：根部推到身体正面之外（z≈1.3r），正交下不改变屏幕位置；
+   *   - 朝向：宽面正对镜头、屏幕上方向生长并左右交替舔舐；
+   *   - 配色：深朱根 → 赤橙中段 → 亮金梢，与龙头鬃毛同一套朱红梯度。
    */
-  const finPositions: number[] = [], finIndices: number[] = [], finColors: number[] = [];
-  const finSegments = Math.ceil(length / 3);
-  const dorsal = new THREE.Vector3(0, -1, 0);
-  for (let i = 0; i <= finSegments; i++) {
-    const t = i / finSegments;
-    const p = curve.getPointAt(t);
-    const tangent = curve.getTangentAt(t);
-    // 背侧方向：屏幕平面内的 -y，与切线正交化（保证永远垂直于身体走向）
-    const back = dorsal.clone().addScaledVector(tangent, -dorsal.dot(tangent)).normalize();
-    const radius = radiusAt(t);
-    // 背鳍是**尖脊**而不是一排格子：尖端上翻、基部收窄，鳍从远看是一条锯齿状的背脊线
-    const wave = 0.35 + 0.65 * Math.pow(Math.abs(Math.sin(t * length / 26 * Math.PI)), 1.2);
-    const h = (7 + radius * 0.62) * wave * Math.min(1, t * 40, (1 - t) * 25) * (1 + 0.35 * Math.sin(t * length * 0.35));
-    // 鳍膜有厚度（z 方向 ±0.9），但只占背缘一条，不遮挡身体正面
-    for (const dz of [-0.9, 0.9]) for (const edge of [0, 1]) {
-      const across = radius - 0.5 + edge * h;
-      finPositions.push(p.x + back.x * across, p.y + back.y * across, p.z + dz);
-      // 背鳍三段色：根部深琥珀（鳍膜），中段橙金，鳍尖亮金——
-      // 高浪处的鳍尖再往「火焰鬃」的橙梢偏一档，背脊线上有明暗起伏，
-      // 不再是一条均匀的琥珀色锯齿带。
-      let pigment: THREE.Color;
-      if (!edge) pigment = new THREE.Color(palette.fin);
-      else {
-        pigment = new THREE.Color(palette.finTip)
-          .lerp(new THREE.Color(palette.crestLight), wave * 0.35)
-          .lerp(new THREE.Color(palette.crestTip), Math.max(0, wave - 0.55) * 0.5);
+  {
+    // 间距 10.5：7.5 时整条龙读成密刺毛毛虫，火焰之间没有呼吸；
+    // 放宽后是一排被风掀起的火舌，间隙里露出背脊鳞。
+    const spacing = 10.5;
+    const count = Math.floor(length / spacing);
+    /**
+     * 单片火舌的几何：沿局部 +Y 生长，同时向局部 -X 后掠弯曲，
+     * 半径 2.0 → 0.06 收成尖。旧版是一根直锥，压扁后就成了等腰三角形
+     * （"恐龙帆背"）；带上后掠弧线之后，轮廓才像被风掀起来的火焰。
+     */
+    // 后掠加大到梢端偏离根部 1/3 长度：火舌才像被风掀起，而不是竖直的红刺。
+    const tonguePoints: [number, number, number][] = [
+      [0, 0, 0], [-0.7, 4.5, 0.4], [-2.2, 9.5, 0.75], [-4.8, 15, 0.5], [-7.6, 20, -0.2],
+    ];
+    const maneMesh = new THREE.InstancedMesh(
+      taperedTube(tonguePoints, 2.6, 16, 8),
+      new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.56, metalness: 0.1, envMapIntensity: 0.6 }),
+      count
+    );
+    // 顶点色按长度三段着色（与龙头鬃毛同一套朱红梯度）。
+    {
+      const geo = maneMesh.geometry;
+      const colors: number[] = [];
+      const seg = 16, sides = 8;
+      // 与龙头鬃毛同一套朱红：根深朱 → 中赤橙 → 梢只在最前端转亮金。
+      // 若中段就转金，整根鬃会读成"橙色尖刺"而不是火焰。
+      const root = new THREE.Color(palette.crest);
+      const mid = new THREE.Color(palette.crestLight);
+      const tip = new THREE.Color(palette.crestTip);
+      for (let r = 0; r <= seg; r++) {
+        const t = r / seg;
+        const c = root.clone()
+          .lerp(mid, THREE.MathUtils.smoothstep(t, 0.1, 0.6))
+          .lerp(tip, THREE.MathUtils.smoothstep(t, 0.62, 1) * 0.9);
+        for (let j = 0; j <= sides; j++) {
+          const a = j / sides * Math.PI * 2;
+          // 圆周受光面提亮、背面压暗，锥体读得出体积
+          const shade = 1.02 + 0.12 * Math.sin(a);
+          colors.push(c.r * shade, c.g * shade, c.b * shade);
+        }
       }
-      if (dz > 0) pigment.multiplyScalar(0.94);   // 背面一片略暗，有厚度感
-      finColors.push(pigment.r, pigment.g, pigment.b);
+      geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     }
+    maneMesh.name = 'dorsal-flame-mane';
+    const dummy = new THREE.Object3D();
+    const yAxis = new THREE.Vector3();
+    const xAxis = new THREE.Vector3();
+    const zAxis = new THREE.Vector3();
+    let placed = 0;
+    /**
+     * 背脊鬃：沿龙身背缘（屏幕上方）长出的火焰状鬃片。
+     *
+     * 几何前提（很关键）：平面正交投影里，截面圆投影成一条垂直于切线
+     * 的短线段。它在屏幕上"上缘"的位置是
+     *   p + side * (-sign(side.y)) * (|side.y| * r)
+     * ——注意这里的横向偏移**必须随 |side.y| 连续趋零**。上一版把方向
+     * 归一化后再乘 r-1.2，竖直段（|side.y|≈0）时方向几乎纯横向，
+     * 鬃根被甩到左/右剪影上，脊线上就只剩一溜漂在边缘外的红刺，
+     * 中间还会出现断档。
+     *
+     * 现行做法：
+     *   - 横向：走进投影上缘，幅度 |side.y|*r，弯段自然贴住背缘、
+     *     竖直段连续收敛到 0（鬃根回到轮廓中线）；
+     *   - 纵深：竖直段必须压到身体**前面**（z > r），否则顺着身体中线
+     *     往上长的火舌会被正面的身体完全遮住；弯段只需略微离面。
+     */
+    // 屏幕上方是模型 +Y。这里曾经写成 (0,-1,0)（把屏幕下方当上方），
+    // 结果整排鬃尖朝屏幕下方倒伏、贴着火舌变成体侧锯齿——这是"红刺挂边"
+    // 的另一半原因。腿部代码的 DOWN=(0,-1,0) 与本文档一致。
+    const upScreen = new THREE.Vector3(0, 1, 0);
+    const zUnit = new THREE.Vector3(0, 0, 1);
+    for (let i = 2; i < count - 1; i++) {
+      const t = i / count;
+      const p = curve.getPointAt(t);
+      const tangent = curve.getTangentAt(t);
+      const radius = radiusAt(t);
+      const side = new THREE.Vector3(-tangent.y, tangent.x, 0).normalize();
+      const upright = 1 - Math.min(1, Math.abs(side.y) * 3);
+      // 高度：低频呼吸 + 逐根参差，两端收短融入身体
+      const lowWave = 0.72 + 0.28 * Math.sin(t * length * 0.026 + 1.1);
+      const jitter = 0.76 + 0.24 * Math.sin(i * 12.9898 + 4.1);
+      const taper = Math.min(1, t * 22, (1 - t) * 18);
+      // 高度收一档：13.5+0.75r 在页面缩放下接近身体直径，太夸张；
+      // 9+0.5r ≈ 半个直径，读成背脊鬃而不是刺。
+      const h = (9.0 + radius * 0.5) * lowWave * jitter * taper;
+      if (h < 2.0) continue;
+      // 根部：投影上缘（弯段）/ 前表面中线（竖直段），两者连续过渡。
+      // 上缘方向 = side * sign(side.y)：截面点的屏幕 y 分量为
+      // side.y * cos(a) * r，取最大时 cos(a) = sign(side.y)，
+      // 偏移就是 side * sign(side.y) * r，其屏幕 y 分量 = |side.y| * r。
+      // 千万别写成 -sign，那会落到剪影下缘，火舌朝上长时整根钻进身体里。
+      dummy.position.copy(p)
+        .addScaledVector(side, Math.sign(side.y || 1) * Math.abs(side.y) * radius)
+        // 深度：根部必须落在身体**正面之外**（z > 前表面 z=+r）。
+        // 若留在圆柱中面（z≈0），整根火舌会被前表面切掉、只露出顶上一小截，
+        // 合成图里就成了一枚枚红色"水泡"。
+        // 正交投影下 z 不影响屏幕位置，因此把根部推到 1.3r 只是让火舌
+        // 完整地浮在带子前面，屏幕上仍精确地压在剪影上缘/中线上。
+        .addScaledVector(zUnit, radius * (1.3 + 0.05 * upright));
+      /**
+       * 基向量：火舌必须是一片**宽面正对镜头**的叶片，而不是侧棱朝镜头。
+       * 上一版把宽度轴取成切线、厚度轴取成径向——正交投影下那正好把
+       * 管状截面转成一根 1~2px 的侧棱，整排鬃就并成一条红漆线。
+       *
+       * 现行做法：
+       *   - 生长轴 y：屏幕上方向，略向尾侧倾；
+       *   - 宽度/舔舐轴 x：屏幕水平方向（左右交替，像被风掀起的火苗）；
+       *   - 厚度轴 z：朝观众。管截面在屏幕上因此展开成 ~10px 宽的叶面。
+       */
+      yAxis.copy(upScreen).addScaledVector(tangent, -0.4).normalize();
+      // 舔舐幅度收小：0.85 时火舌横着甩出去，像棘刺；0.5 更像立起的火苗。
+      const flick = (i % 2 ? 1 : -1) * (0.5 + 0.12 * Math.sin(i * 2.3));
+      xAxis.set(flick, 0, 0);
+      xAxis.addScaledVector(yAxis, -xAxis.dot(yAxis));
+      if (xAxis.lengthSq() < 1e-3) xAxis.set(flick, 0, 0);
+      xAxis.normalize();
+      zAxis.crossVectors(xAxis, yAxis).normalize();
+      dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
+      // 局部 +Y 是生长轴（长度 = 高度）：横向收窄、纵深拉厚，
+      // 让火舌是**细高**的一片，而不是宽过身身的三角帆。
+      // 局部 +Y 是生长轴（长度 = 高度）：x 是屏幕横向的舌幅，z 是厚度。
+      // x 必须给足（2.4 倍），火舌才在屏幕上展开成一片 ~11px 宽的火焰；
+      // 上一版 1.5 倍配合"宽度轴=切线"的基向量，投影后只剩 1~2px 的侧棱。
+      dummy.scale.set((1.55 + 0.4 * Math.sin(i * 2.1)) * (i % 3 === 1 ? -1 : 1), h / 20, 0.5 + 0.1 * Math.sin(i * 1.7));
+      dummy.updateMatrix();
+      maneMesh.setMatrixAt(placed, dummy.matrix);
+      const tint = 0.92 + 0.1 * Math.sin(i * 4.3);
+      maneMesh.setColorAt(placed, new THREE.Color(1, 1, 1).multiplyScalar(tint));
+      placed++;
+    }
+    maneMesh.count = placed;
+    maneMesh.instanceMatrix.needsUpdate = true;
+    maneMesh.frustumCulled = false;
+    root.add(maneMesh);
   }
-  for (let i = 0; i < finSegments; i++) {
-    const a = i * 4, b = a + 4;
-    finIndices.push(a, b, a + 1, b, b + 1, a + 1, a + 2, a + 3, b + 2, b + 2, a + 3, b + 3, a + 1, b + 1, a + 3, b + 1, b + 3, a + 3);
-  }
-  const finGeometry = new THREE.BufferGeometry();
-  finGeometry.setAttribute('position', new THREE.Float32BufferAttribute(finPositions, 3));
-  finGeometry.setAttribute('color', new THREE.Float32BufferAttribute(finColors, 3));
-  finGeometry.setIndex(finIndices);
-  finGeometry.computeVertexNormals();
-  const sailMat = finMat.clone();
-  sailMat.color.set('#ffffff');
-  sailMat.vertexColors = true;
-  const sail = new THREE.Mesh(finGeometry, sailMat);
-  sail.name = 'continuous-dorsal-sail';
-  root.add(sail);
   /**
-   * 尾鳍：一片**扇形**的尾鳍，不是三根细"天线"。
+   * 尾梢：一组**火焰状尾羽**，与背脊鬃共用同一种形态语言。
    *
-   * 之前是三根 7~10px 半径的 taperedTube 从尾尖伸出，画面上就是三根毛。
-   * 尾鳍应该是一片扇形膜：根部宽、外缘是三道波浪，中间厚、边缘薄。
-   * 用一段"扇形带"几何直接生成：沿弧线扫出一圈弦，中间给出厚度。
+   * 上一版是一片 15 根骨梁的折扇：外缘规矩、每根梁等长，远看就是一柄
+   * 打开的纸扇，和体侧那些飘起来的火舌完全不搭。中国龙的尾端应该是一把
+   * 向四处散开的、长短不一的焰羽。这里直接复用背鬃的锥形火舌几何，
+   * 在尾尖周围按扇形角度排 13 片，各自长度/倾角/相位不同。
    */
   const tailTip = curve.getPointAt(Math.min(0.02, 40 / length));
   const tailTangent = curve.getTangentAt(0);
-  // 尾鳍从尾尖**向上**张开（屏幕上方），并与尾轴正交：
-  // 这样它不会缩在「开始」按钮后面，而是一片从节点上方挑开的扇。
-  // 尾鳍向上偏左张开（屏幕坐标 y 向下，所以向上是 -y、向左是 -x）：
-  // 这样整片鳍都落在「开始」胶囊的左上方空白处，不与节点圆、标签打架。
-  const tailUp = new THREE.Vector3(0, -1, 0).normalize();
-  const tailBack = tailUp.addScaledVector(tailTangent, -tailUp.dot(tailTangent)).normalize();
   {
-    // 尾尖本身在"开始"节点圆的正上方；扇形再从尾尖**向上**铺开 40px，
-    // 这样整片尾鳍都在节点圆上方，不会被节点盖住。
-    // 尾尖在节点圆正上方；鳍座整体再向左上方挪一段
-    // 底座放在节点圆顶部之上 26px 的位置（"开始"胶囊在节点上方约 60px，
-    // 这两者之间有足够空白容纳一片尾鳍）
-    // 鳍座放在「开始」胶囊与节点圆之间那条空白的中线附近
-    // 鳍座：从尾尖左上方挪开「开始」胶囊与节点圆之间的遮挡区，
-    // 整片尾鳍完整露在空白处，不被按钮压掉一半。
-    const hub = new THREE.Vector3(tailTip.x - 34, tailTip.y - 46, 0);
-    const fanPositions: number[] = [], fanColors: number[] = [], fanIndices: number[] = [];
-    const rays = 15;                // 扇面上的射线（骨梁）：加密后外缘才平滑
-    const span = Math.PI * 0.95;    // 张角 ~170°：一片干净的扇，不会拖到节点下方
-    const R = 54;                   // 鳍展半径（节点圆半径约 56，留出空白）
-    const rootW = 10;               // 根部半宽
-    const fanRoot = new THREE.Color(palette.fin);
-    const fanTip = new THREE.Color(palette.finTip);
-    const fanHigh = new THREE.Color(palette.crestTip);
-    /** 外缘半径：两瓣浪形（中央略凹、两侧各一峰），不是随机锯齿 */
-    const rimAt = (u: number) => {
-      const lobe = Math.cos((u - 0.5) * Math.PI * 2.6);       // −1..1
-      return R * (0.94 + 0.1 * lobe - 0.05 * Math.cos(u * Math.PI * 5));
-    };
-    for (let i = 0; i <= rays; i++) {
-      const u = i / rays;
-      const a = (u - 0.5) * span;
-      // 扇形方向：从尾尖沿 tailTangent 方向张开，再向 tailBack 侧铺
-      const dirX = tailBack.x * Math.cos(a) - tailBack.y * Math.sin(a);
-      const dirY = tailBack.y * Math.cos(a) + tailBack.x * Math.sin(a);
-      const rr = rimAt(u);
-      const rootX = hub.x + dirX * 3;
-      const rootY = hub.y + dirY * 3 - rootW * 0.15;
-      for (const z of [-0.7, 0.7]) {
-        fanPositions.push(rootX, rootY, z);
-        fanColors.push(fanRoot.r, fanRoot.g, fanRoot.b);
-        // 中段加一道橙金过渡点：轴向分三段着色，鳍膜有明暗层次
-        const midX = hub.x + dirX * rr * 0.55, midY = hub.y + dirY * rr * 0.55;
-        fanPositions.push(midX, midY, z);
-        fanColors.push(fanTip.r, fanTip.g, fanTip.b);
-        fanPositions.push(hub.x + dirX * rr, hub.y + dirY * rr, z);
-        // 外缘：浪峰处亮金，波谷处回落到橙金
-        const edge = fanTip.clone().lerp(fanHigh, 0.35 + 0.35 * Math.cos((u - 0.5) * Math.PI * 2.6));
-        fanColors.push(edge.r, edge.g, edge.b);
-      }
-    }
-    // 每个射线块 6 个顶点：[内-z0, 中-z0, 外-z0, 内-z1, 中-z1, 外-z1]
-    const stride = rays + 1;
-    for (let i = 0; i < rays; i++) {
-      const a = i * 6, b = a + 6;
-      // 前表面（z = -0.7）
-      fanIndices.push(a, a + 1, b, b, a + 1, b + 1);
-      fanIndices.push(a + 1, a + 2, b + 1, b + 1, a + 2, b + 2);
-      // 后表面（z = +0.7）
-      fanIndices.push(a + 3, b + 3, a + 4, b + 3, b + 4, a + 4);
-      fanIndices.push(a + 4, b + 4, a + 5, b + 4, b + 5, a + 5);
-    }
-    void stride;
-    const fanGeo = new THREE.BufferGeometry();
-    fanGeo.setAttribute('position', new THREE.Float32BufferAttribute(fanPositions, 3));
-    fanGeo.setAttribute('color', new THREE.Float32BufferAttribute(fanColors, 3));
-    fanGeo.setIndex(fanIndices);
-    fanGeo.computeVertexNormals();
-    const fanMat = finMat.clone();
-    fanMat.color.set('#ffffff');
-    fanMat.vertexColors = true;
-    const fan = new THREE.Mesh(fanGeo, fanMat);
-    fan.name = 'solid-caudal-fin';
-    root.add(fan);
-    // 尾鳍骨梁：每 2 根射线挑一根，从鳍座拉一道深琥珀细梁到外缘，
-    // 让扇形从"一块纸片"读成"有骨架的鳍"，筋络在光下投出细影。
+    // 焰羽以屏幕上方（模型 +Y）为主轴展开成一把羽扇，左右微张。
+    // 上一版把扇心写成 (-0.42,-1,0)（即朝屏幕**下方**），整把焰羽倒插
+    // 进身体里、只在尾端露出一撮，读成一个尖角。
+    const fanCenter = new THREE.Vector3(-0.3, 1, 0).normalize();
+    // 张角 ~150°：顶端向两侧张开但不往下甩。
+    const spread = Math.PI * 0.84;
+    const plumeCount = 13;
+    const tongues: [number, number, number][] = [
+      [0, 0, 0], [-0.6, 5, 0.3], [-1.8, 10.5, 0.6], [-3.8, 16, 0.45], [-6.2, 20.5, -0.15],
+    ];
+    const plumeGeo = taperedTube(tongues, 2.8, 14, 8);
+    // 焰羽顶点色：根深朱 → 中赤橙 → 梢亮金，与背鬃同一套梯度
     {
-      const rayMat = new THREE.MeshStandardMaterial({ color: palette.fin, roughness: 0.5, metalness: 0.2, side: THREE.DoubleSide });
-      for (let i = 0; i <= rays; i += 2) {
-        const u = i / rays;
-        const a = (u - 0.5) * span;
-        const dirX = tailBack.x * Math.cos(a) - tailBack.y * Math.sin(a);
-        const dirY = tailBack.y * Math.cos(a) + tailBack.x * Math.sin(a);
-        const rr = rimAt(u) - 2;
-        const tip = new THREE.Vector3(hub.x + dirX * rr, hub.y + dirY * rr, 0);
-        const base = new THREE.Vector3(hub.x + dirX * 3, hub.y + dirY * 3, 0);
-        const mid = base.clone().lerp(tip, 0.5);
-        mid.add(new THREE.Vector3(0, 0, 0.55));
-        const rib = new THREE.Mesh(new THREE.TubeGeometry(
-          new THREE.CatmullRomCurve3([base, mid, tip]), 8, 1.6, 6, false
-        ), rayMat);
-        rib.name = 'caudal-fin-rib';
-        root.add(rib);
+      const colors: number[] = [];
+      const seg = 14, sides = 8;
+      const root = new THREE.Color(palette.crest);
+      const mid = new THREE.Color(palette.crestLight);
+      const tip = new THREE.Color(palette.crestTip);
+      for (let r = 0; r <= seg; r++) {
+        const t = r / seg;
+        const c = root.clone()
+          .lerp(mid, THREE.MathUtils.smoothstep(t, 0.1, 0.6))
+          .lerp(tip, THREE.MathUtils.smoothstep(t, 0.8, 1) * 0.9);
+        for (let j = 0; j <= sides; j++) {
+          const a = j / sides * Math.PI * 2;
+          const shade = 1.02 + 0.12 * Math.sin(a);
+          colors.push(c.r * shade, c.g * shade, c.b * shade);
+        }
       }
+      plumeGeo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
     }
-    // 尾柄：把鳍根与尾身连起来，不留下悬空的扇形
-    const dx = hub.x - tailTip.x, dy = hub.y - tailTip.y;
-    const stemLen = Math.hypot(dx, dy) + 10;
-    const stemGeo = new THREE.CylinderGeometry(rootW * 0.5, rootW * 0.2, stemLen, 14, 1, true);
+    const plumeMaterial = new THREE.MeshStandardMaterial({
+      color: '#ffffff', vertexColors: true, roughness: 0.58, metalness: 0.1, envMapIntensity: 0.6,
+    });
+    const plumes = new THREE.InstancedMesh(plumeGeo, plumeMaterial, plumeCount);
+    plumes.name = 'caudal-flame-plumes';
+    const dummy = new THREE.Object3D();
+    const yAxis = new THREE.Vector3(), xAxis = new THREE.Vector3(), zAxis = new THREE.Vector3();
+    const zUp = new THREE.Vector3(0, 0, 1);
+    for (let i = 0; i < plumeCount; i++) {
+      const u = i / (plumeCount - 1);
+      // 焰羽沿尾柄**错落生根**（而不是全挤在尾尖同一点）：根部在尾梢
+      // 前 0~40px 内前后分层，后排先散开、前排再压上来，读成一把羽刷；
+      // 全部根在同一处时，画面就是一撮蒲公英小球。
+      const rootT = Math.min(0.055, (i % 4) * 0.014 + 0.004);
+      const rootPoint = curve.getPointAt(rootT);
+      // 长的一半向下垂（dy<0），但扇形顶端必须收在尾梢附近：
+      // 上一版 spread 170° + 8px 反向 jitter，最下一根焰羽几乎朝下甩，
+      // 尾端读成一个乱蓬蓬的蒲公英球。现在张角收到 ~165°、根部按
+      // fanCenter 偏上，上下两端都保留"向上散开"的整体走势。
+      const angle = (u - 0.5) * spread + 0.1 * Math.sin(i * 2.7);
+      const dir = fanCenter.clone()
+        .multiplyScalar(Math.cos(angle))
+        .addScaledVector(new THREE.Vector3(fanCenter.y, -fanCenter.x, 0).normalize(), Math.sin(angle))
+        .normalize();
+      // 长短参差：中间最长、两侧略短，再叠一层逐根抖动
+      const midBoost = 1 - Math.pow((u - 0.5) * 2, 2) * 0.45;
+      const jitter = 0.78 + 0.26 * Math.sin(i * 9.13 + 1.7);
+      const len = (46 + 18 * Math.sin(i * 2.3)) * midBoost * jitter;
+      // 根部沿身体法线方向错开一点，正反两层焰羽不会完全重叠
+      rootPoint.z += (i % 2 ? 0.4 : -0.4);
+      dummy.position.copy(rootPoint).addScaledVector(dir, 4);
+      // 生长轴 = 扇形方向，再向下压一点让焰羽略向后（朝尾侧）垂
+      yAxis.copy(dir).addScaledVector(tailTangent, 0.32).normalize();
+      xAxis.crossVectors(zUp, yAxis).normalize();
+      if (xAxis.lengthSq() < 1e-4) xAxis.set(1, 0, 0);
+      zAxis.crossVectors(xAxis, yAxis).normalize();
+      dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
+      dummy.scale.set(2.6 + 0.3 * Math.sin(i * 3.1), len / 20.5, 0.9);
+      dummy.updateMatrix();
+      plumes.setMatrixAt(i, dummy.matrix);
+      const tint = 0.93 + 0.09 * Math.sin(i * 5.7);
+      plumes.setColorAt(i, new THREE.Color(1, 1, 1).multiplyScalar(tint));
+    }
+    plumes.instanceMatrix.needsUpdate = true;
+    plumes.frustumCulled = false;
+    root.add(plumes);
+    // 尾柄：把焰羽与尾身连起来，不留下悬空的尾梢
+    const stemLen = 16;
+    const stemGeo = new THREE.CylinderGeometry(5.2, 2.4, stemLen, 12, 1, true);
     const stem = new THREE.Mesh(stemGeo, finMat);
     stem.name = 'caudal-stem';
-    stem.position.set((tailTip.x + hub.x) / 2, (tailTip.y + hub.y) / 2, 0);
-    // 圆柱默认沿 +y，把 +y 转到 (dx,dy) 方向
-    stem.rotation.z = -Math.atan2(dx, dy) + Math.PI;
+    stem.position.set(tailTip.x, tailTip.y - stemLen * 0.35, 0);
+    stem.rotation.z = Math.atan2(tailTangent.y, tailTangent.x) + Math.PI / 2;
     root.add(stem);
   }
 

@@ -89,7 +89,7 @@ require.extensions['.ts'] = original;
       window.__loaded = true;
     }, { data: serialized, hide });
     const legYs = model.legs.map(leg => -leg.position.y);
-    for (const [name, cy] of [['middle', 520], ['lower', 900], ['legs', 700],
+    for (const [name, cy] of [['tail', 150], ['middle', 520], ['lower', 900], ['legs', 700],
       ['legs-front', Math.round(legYs[0])], ['legs-back', Math.round(legYs[2])]]) {
       await page.evaluate(cy => window.__view(cy), cy);
       await page.screenshot({ path: path.join(output, `body-study-${name}.png`) });

@@ -81,7 +81,6 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   const skin = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.6, metalness: 0.14, envMapIntensity: 0.62 });
   const scaleMaterial = new THREE.MeshStandardMaterial({ color: '#ffffff', vertexColors: true, roughness: 0.56, metalness: 0.3, side: THREE.DoubleSide, envMapIntensity: 0.8 });
   const belly = new THREE.MeshStandardMaterial({ color: palette.belly, roughness: 0.62, metalness: 0.12, envMapIntensity: 0.6 });
-  const finMat = new THREE.MeshStandardMaterial({ color: palette.fin, roughness: 0.54, metalness: 0.14, side: THREE.DoubleSide, envMapIntensity: 0.7 });
   const points: THREE.Vector3[] = [];
   for (const d of layout.paths) for (const p of samplePathPoints(d, 7)) {
     const v = new THREE.Vector3(p.x, -p.y, 0);
@@ -154,6 +153,9 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const t = i / rows, p = curve.getPointAt(t), tangent = curve.getTangentAt(t);
     const side = new THREE.Vector3(-tangent.y, tangent.x, 0).normalize();
     const r = radiusAt(t);
+    // 细尾梢（r < 2.5）是页面上一根 1~3px 的尖锥，挂上鳞片会变成
+    // 一串红色小倒钩。尖锥保持光滑，鳞甲从 r ≥ 2.5 的锥尾段开始。
+    if (r < 2.5) continue;
     for (let j = 0; j < perRow; j++) {
       // 只覆盖背侧约 3/4 圈（角度从 -0.66π 到 +0.66π），腹侧留给腹甲
       // 奇偶排各错开半列，鳞缝走砖墙斜线而不是连成横向长沟。
@@ -342,7 +344,9 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       // 高度收一档：13.5+0.75r 在页面缩放下接近身体直径，太夸张；
       // 9+0.5r ≈ 半个直径，读成背脊鬃而不是刺。
       const h = (9.0 + radius * 0.5) * lowWave * jitter * taper;
-      if (h < 2.0) continue;
+      // 细尾段不挂鬃：尾梢半径 < 3 的那一截在页面上只是一根细线，
+      // 上面再长一排迷你火舌就成了"带红刻度的鞭子"。尾梢交给尾焰羽扇。
+      if (h < 2.0 || radius < 3.0) continue;
       // 根部：投影上缘（弯段）/ 前表面中线（竖直段），两者连续过渡。
       // 上缘方向 = side * sign(side.y)：截面点的屏幕 y 分量为
       // side.y * cos(a) * r，取最大时 cos(a) = sign(side.y)，
@@ -395,25 +399,27 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   /**
    * 尾梢：一组**火焰状尾羽**，与背脊鬃共用同一种形态语言。
    *
-   * 上一版是一片 15 根骨梁的折扇：外缘规矩、每根梁等长，远看就是一柄
-   * 打开的纸扇，和体侧那些飘起来的火舌完全不搭。中国龙的尾端应该是一把
-   * 向四处散开的、长短不一的焰羽。这里直接复用背鬃的锥形火舌几何，
-   * 在尾尖周围按扇形角度排 13 片，各自长度/倾角/相位不同。
+   * 历史：最早的尾鳍是一片 15 根骨梁的折扇，外缘规矩、每根梁等长，
+   * 远看像一柄打开的纸扇；后来改锥形火舌，但扇心一度朝屏幕下方，
+   * 整把焰羽倒插进身体、只在尾端露出一撮尖角。
+   * 现在焰羽朝屏幕上方偏左张开（避开页面上的「开始」胶囊与节点圆），
+   * 根部沿尾柄错落生根，叶片宽面正对镜头，读成一把有体积的羽扇。
    */
-  const tailTip = curve.getPointAt(Math.min(0.02, 40 / length));
   const tailTangent = curve.getTangentAt(0);
   {
-    // 焰羽以屏幕上方（模型 +Y）为主轴展开成一把羽扇，左右微张。
-    // 上一版把扇心写成 (-0.42,-1,0)（即朝屏幕**下方**），整把焰羽倒插
-    // 进身体里、只在尾端露出一撮，读成一个尖角。
-    const fanCenter = new THREE.Vector3(-0.3, 1, 0).normalize();
-    // 张角 ~150°：顶端向两侧张开但不往下甩。
-    const spread = Math.PI * 0.84;
-    const plumeCount = 13;
+    // 焰羽以屏幕上方（模型 +Y）为主轴，并明显偏向左侧空白。
+    // 线上页面里尾尖正上方就是「开始」胶囊和第一个节点圆，扇心若朝上，
+    // 整把焰羽会藏在 UI 后面、只在节点两侧露出几根尖刺；
+    // 偏左后焰羽落在节点圆左下方那片空白里，能完整读成一把羽扇。
+    const fanCenter = new THREE.Vector3(-0.85, 0.9, 0).normalize();
+    // 张角 ~110°：叶片向左侧与上方张开，不甩向右侧的节点圆。
+    const spread = Math.PI * 0.62;
+    const plumeCount = 11;
+    // 尾羽比背鬃更长一档，但更宽的叶片配更短的长度，才不像一丛尖刺。
     const tongues: [number, number, number][] = [
-      [0, 0, 0], [-0.6, 5, 0.3], [-1.8, 10.5, 0.6], [-3.8, 16, 0.45], [-6.2, 20.5, -0.15],
+      [0, 0, 0], [-0.8, 4.5, 0.35], [-2.4, 9.5, 0.7], [-5.2, 15, 0.5], [-8.6, 19, -0.2],
     ];
-    const plumeGeo = taperedTube(tongues, 2.8, 14, 8);
+    const plumeGeo = taperedTube(tongues, 3.8, 14, 8);
     // 焰羽顶点色：根深朱 → 中赤橙 → 梢亮金，与背鬃同一套梯度
     {
       const colors: number[] = [];
@@ -444,15 +450,12 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     const zUp = new THREE.Vector3(0, 0, 1);
     for (let i = 0; i < plumeCount; i++) {
       const u = i / (plumeCount - 1);
-      // 焰羽沿尾柄**错落生根**（而不是全挤在尾尖同一点）：根部在尾梢
-      // 前 0~40px 内前后分层，后排先散开、前排再压上来，读成一把羽刷；
-      // 全部根在同一处时，画面就是一撮蒲公英小球。
-      const rootT = Math.min(0.055, (i % 4) * 0.014 + 0.004);
+      // 根部必须贴近尾尖（t≈0.004~0.022）：焰羽从这里向上张开，
+      // 叶片直接包住那截细锥；根放得太靠下时，锥尖会从扇面上方单独伸出来。
+      const rootT = 0.004 + (i % 4) * 0.006;
       const rootPoint = curve.getPointAt(rootT);
-      // 长的一半向下垂（dy<0），但扇形顶端必须收在尾梢附近：
-      // 上一版 spread 170° + 8px 反向 jitter，最下一根焰羽几乎朝下甩，
-      // 尾端读成一个乱蓬蓬的蒲公英球。现在张角收到 ~165°、根部按
-      // fanCenter 偏上，上下两端都保留"向上散开"的整体走势。
+      // 根部越靠近尾尖，焰羽越能包住那截细锥；根放得太靠下时，
+      // 锥尖会从扇面上方单独伸出来。
       const angle = (u - 0.5) * spread + 0.1 * Math.sin(i * 2.7);
       const dir = fanCenter.clone()
         .multiplyScalar(Math.cos(angle))
@@ -460,8 +463,8 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
         .normalize();
       // 长短参差：中间最长、两侧略短，再叠一层逐根抖动
       const midBoost = 1 - Math.pow((u - 0.5) * 2, 2) * 0.45;
-      const jitter = 0.78 + 0.26 * Math.sin(i * 9.13 + 1.7);
-      const len = (46 + 18 * Math.sin(i * 2.3)) * midBoost * jitter;
+      const jitter = 0.8 + 0.24 * Math.sin(i * 9.13 + 1.7);
+      const len = (54 + 16 * Math.sin(i * 2.3)) * midBoost * jitter;
       // 根部沿身体法线方向错开一点，正反两层焰羽不会完全重叠
       rootPoint.z += (i % 2 ? 0.4 : -0.4);
       dummy.position.copy(rootPoint).addScaledVector(dir, 4);
@@ -471,7 +474,9 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       if (xAxis.lengthSq() < 1e-4) xAxis.set(1, 0, 0);
       zAxis.crossVectors(xAxis, yAxis).normalize();
       dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, zAxis));
-      dummy.scale.set(2.6 + 0.3 * Math.sin(i * 3.1), len / 20.5, 0.9);
+      // 宽面（局部 X）正对镜头，叶片比背鬃略宽：尾焰是整片扇面，
+      // 若只剩侧棱，就又变成几根尖刺。
+      dummy.scale.set((3.2 + 0.5 * Math.sin(i * 3.1)) * (i % 3 === 1 ? -1 : 1), len / 19, 1.0);
       dummy.updateMatrix();
       plumes.setMatrixAt(i, dummy.matrix);
       const tint = 0.93 + 0.09 * Math.sin(i * 5.7);
@@ -480,14 +485,9 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
     plumes.instanceMatrix.needsUpdate = true;
     plumes.frustumCulled = false;
     root.add(plumes);
-    // 尾柄：把焰羽与尾身连起来，不留下悬空的尾梢
-    const stemLen = 16;
-    const stemGeo = new THREE.CylinderGeometry(5.2, 2.4, stemLen, 12, 1, true);
-    const stem = new THREE.Mesh(stemGeo, finMat);
-    stem.name = 'caudal-stem';
-    stem.position.set(tailTip.x, tailTip.y - stemLen * 0.35, 0);
-    stem.rotation.z = Math.atan2(tailTangent.y, tailTangent.x) + Math.PI / 2;
-    root.add(stem);
+    // 注意：不要再加 "caudal-stem" 圆柱。身体本身在尾尖处以 r→0.25 的
+    // 锥形自然收尖（t=0 处半径 0.25），锥尾已经与焰羽根部衔接；
+    // 旧版额外插的那根圆柱只是多余的一段几何，会与锥尾重叠。
   }
 
   // 四条腿：两对，每对左右各一，左右腿共享同一截面点。

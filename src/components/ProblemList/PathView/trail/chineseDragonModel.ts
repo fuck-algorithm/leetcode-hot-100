@@ -79,19 +79,35 @@ export function shapedTube(points: Point[], radius: number, segments = 48, sides
 export const dragonSkullField: SculptField = (x, y, z) => {
   const e = (cx: number, cy: number, cz: number, rx: number, ry: number, rz: number) =>
     ellipsoidDistance(x, y, z, cx, cy, cz, rx, ry, rz);
-  let d = e(0, 0.68, -0.08, 0.82, 0.92, 0.77);
-  d = smoothUnion(d, e(0, 0.22, 0.62, 0.51, 0.51, 0.78), 0.27);
-  d = smoothUnion(d, e(0, -0.02, 1.17, 0.56, 0.31, 0.78), 0.22);
-  d = smoothUnion(d, e(0, 0.09, 1.73, 0.62, 0.28, 0.3), 0.16);
+  // 颅骨的正面轮廓：**下窄上宽、面颊不鼓**。
+  // 之前正面像一只"水獭/獾"：两侧各一颗大圆球（rx 0.32×0.42）把脸撑宽，
+  // 眼睛被挤到最边上、看起来像挂在脸颊外的小耳朵。
+  // 现在面颊压扁成一片薄颧骨（rx 0.2、rz 0.34），最宽处交给太阳穴，
+  // 正面轮廓是"窄额—宽眉骨—收腮—窄吻"，眼睛落在骨面上而不是脸缘。
+  let d = e(0, 0.68, -0.08, 0.7, 0.9, 0.84);
+  d = smoothUnion(d, e(0, 0.22, 0.62, 0.44, 0.5, 0.8), 0.27);
+  d = smoothUnion(d, e(0, -0.02, 1.2, 0.44, 0.28, 0.82), 0.22);
+  d = smoothUnion(d, e(0, 0.08, 1.8, 0.38, 0.24, 0.28), 0.16);
   for (const side of [-1, 1]) {
-    d = smoothUnion(d, e(side * 0.65, 0.14, 0.25, 0.36, 0.48, 0.49), 0.23);
-    d = smoothUnion(d, e(side * 0.59, 0.92, 0.54, 0.4, 0.21, 0.34), 0.18);
-    d = smoothUnion(d, e(side * 0.47, -0.1, 1.29, 0.22, 0.22, 0.47), 0.14);
-    // Orbital recess, not a dark disc pasted onto a planar skull.
-    // 眼窝再深一点、口沿再收一点：眼球要"嵌"进骨头里，不能像两颗贴在脸上的玻璃珠。
-    // 凹口尺寸与眼球匹配：洞口略大于眼球，眼睑边缘才能搭在眶缘的骨面上。
-    d = Math.max(d, -e(side * 0.67, 0.64, 0.45, 0.27, 0.215, 0.25));
-    d = Math.max(d, -e(side * 0.36, 0.22, 1.88, 0.135, 0.11, 0.2));
+    // 面颊：薄颧骨片，不再是一颗圆球
+    d = smoothUnion(d, e(side * 0.62, 0.1, 0.26, 0.22, 0.34, 0.42), 0.2);
+    // 太阳穴/后脑的侧向宽度（颅骨本身已经在 x=0.7，这里只补一点）
+    d = smoothUnion(d, e(side * 0.72, 0.5, 0.0, 0.18, 0.3, 0.42), 0.2);
+    // 眶突（orbital boss）：龙的眼眶是**向前突出**的一圈骨，眼睛才嵌得进去。
+    // 没有它，颅骨在这里只有 0.23 深，任何"挖眼窝"都会把脸挖穿——
+    // 之前正是一块大凹口把面颊削成一层薄壳，眶缘在眼球前撕出多边形直边。
+    // 现在先把眼眶这一团骨前推（z 到 0.42），再在里面挖一个浅碗，
+    // 眼窝才有"一圈骨头围着"的深度，而眼球仍落在眶缘之内。
+    d = smoothUnion(d, e(side * 0.64, 0.71, 0.1, 0.31, 0.27, 0.33), 0.16);
+    // 眉弓交给眶上檐，不再加横向椭球
+    d = smoothUnion(d, e(side * 0.45, -0.1, 1.3, 0.2, 0.2, 0.45), 0.13);
+    // 眶上檐：贴着眶缘外侧的窄骨突，只比骨面高一点点，是"眉弓"而不是"肉垫"
+    d = smoothUnion(d, e(side * 0.72, 0.9, 0.4, 0.16, 0.05, 0.14), 0.1);
+    // 眼窝：在眶突里面挖一只浅碗（洞口 0.25×0.215、挖到 z≈0.42），
+    // 眶缘保留约 0.2 的厚度，眼球落在碗内，不会被眶缘切成多边形。
+    d = Math.max(d, -e(side * 0.65, 0.71, -0.02, 0.25, 0.215, 0.25));
+    // 鼻孔：斜向的窄缝，沿鼻梁方向拉长，不是圆洞
+    d = Math.max(d, -e(side * 0.33, 0.2, 1.9, 0.12, 0.095, 0.24));
   }
   return d;
 };
@@ -118,7 +134,7 @@ const jawField: SculptField = (x, y, z) => {
 
 /** 眼球三轴：虹膜、瞳孔、角膜、眼睑全部共用这一套，保证它们长在同一颗球上。
  *  尺寸要填满颅骨的眼窝凹口（0.27×0.215×0.25），不能是小玻璃珠。 */
-export const EYE_AXES: [number, number, number] = [0.23, 0.185, 0.16];
+export const EYE_AXES: [number, number, number] = [0.26, 0.205, 0.18];
 
 /** 眼球局部球坐标 → 椭球面点（az = 方位角，0 看向 +Z；el = 仰角，正向上）。 */
 export function eyeSurfacePoint(az: number, el: number, axes: [number, number, number] = EYE_AXES) {
@@ -128,6 +144,62 @@ export function eyeSurfacePoint(az: number, el: number, axes: [number, number, n
     Math.sin(el) * ay,
     Math.cos(az) * Math.cos(el) * az0,
   );
+}
+
+/**
+ * 巩膜（眼球的可见部分）：一颗**贴合眼裂的椭圆穹顶**，不是整颗球。
+ *
+ * 为什么不能用整颗闭合椭球：眼眶宽度必须比眼球大一圈（否则睑皮没地方落，
+ * 眼球还会被眶缘切开），于是整颗球就会从眶口里"鼓"出来——侧面看是一颗
+ * 挂在脸上的个把球，这在任何角度都救不回来（它的背面没有眼睑覆盖）。
+ *
+ * 所以巩膜做成一块从正前方张开到某一角度的穹顶，横向、纵向分别按眼眶的
+ * 比例收放：正面盖满眼裂，四周收在睑皮底下，侧面根本看不到它的边界。
+ */
+export function eyeDomeGeometry(options: {
+  /** 正前方张开的角半径（弧度）：穹顶覆盖到这一圈为止。 */
+  radius: number;
+  ellipse?: [number, number];
+  segments?: number;
+  rings?: number;
+  axes?: [number, number, number];
+  pigmentation?: (u: number, v: number, r: number, angle: number) => THREE.Color;
+}) {
+  const { radius, ellipse = [1, 1], segments = 72, rings = 30, axes = EYE_AXES, pigmentation } = options;
+  const positions: number[] = [], normals: number[] = [], colors: number[] = [], indices: number[] = [];
+  const emit = (u: number, v: number) => {
+    const p = eyeSurfacePoint(u, v, axes);
+    const n = eyeSurfaceNormal(p, axes);
+    positions.push(p.x, p.y, p.z);
+    normals.push(n.x, n.y, n.z);
+    if (pigmentation) {
+      const r = Math.min(1, Math.hypot(u, v) / radius);
+      const c = pigmentation(u, v, r, Math.atan2(v, u));
+      colors.push(c.r, c.g, c.b);
+    }
+  };
+  emit(0, 0);
+  for (let ring = 1; ring <= rings; ring++) {
+    const rr = radius * ring / rings;
+    for (let i = 0; i < segments; i++) {
+      const a = i / segments * Math.PI * 2;
+      emit(Math.cos(a) * rr * ellipse[0], Math.sin(a) * rr * ellipse[1]);
+    }
+  }
+  for (let i = 0; i < segments; i++) indices.push(0, 1 + i, 1 + (i + 1) % segments);
+  for (let ring = 1; ring < rings; ring++) for (let i = 0; i < segments; i++) {
+    const a = 1 + (ring - 1) * segments + i;
+    const an = 1 + (ring - 1) * segments + (i + 1) % segments;
+    const b = a + segments, bn = an + segments;
+    indices.push(a, b, an, an, b, bn);
+  }
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+  if (pigmentation) geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  geometry.setIndex(indices);
+  geometry.computeBoundingSphere();
+  return geometry;
 }
 
 /** 椭球表面的外法线（SDF 梯度方向）。 */
@@ -152,6 +224,13 @@ export interface EyeSurfaceOptions {
   centerV?: number;
   /** 水平/垂直方向的半径比：竖瞳用 [0.16, 1]。 */
   ellipse?: [number, number];
+  /** 椭圆绕中心旋转（弧度）：窗形高光是有角度的斜块，不是圆点。 */
+  rotate?: number;
+  /**
+   * 超椭圆指数：2 = 正椭圆；< 2 时两侧向外凹、上下端收成**尖点**。
+   * 竖瞳的两端不是圆头，而是收进一条细缝的尖端，靠这个指数实现。
+   */
+  exponent?: number;
   /** 沿法线向外的偏移（角膜浮在虹膜之上）。 */
   lift?: number;
   segments?: number;
@@ -163,12 +242,15 @@ export interface EyeSurfaceOptions {
 }
 export function eyeSurfaceGeometry(options: EyeSurfaceOptions) {
   const {
-    radius, centerU = 0, centerV = 0, ellipse = [1, 1], lift = 0,
+    radius, centerU = 0, centerV = 0, ellipse = [1, 1], rotate = 0, exponent = 2, lift = 0,
     segments = 72, rings = 18, axes = EYE_AXES, pigmentation,
   } = options;
   const positions: number[] = [], normals: number[] = [], uvs: number[] = [], colors: number[] = [], indices: number[] = [];
+  const cosR = Math.cos(rotate), sinR = Math.sin(rotate);
   const emit = (u: number, v: number) => {
-    const azRel = centerU + u, elRel = centerV + v;
+    // 椭圆可绕中心旋转：高光块、瞳孔都可以是有角度的，而不是轴对齐的圆/椭圆。
+    const ru = u * cosR - v * sinR, rv = u * sinR + v * cosR;
+    const azRel = centerU + ru, elRel = centerV + rv;
     const p = eyeSurfacePoint(azRel, elRel, axes);
     const n = eyeSurfaceNormal(p, axes);
     p.addScaledVector(n, lift);
@@ -176,8 +258,13 @@ export function eyeSurfaceGeometry(options: EyeSurfaceOptions) {
     normals.push(n.x, n.y, n.z);
     uvs.push((u / radius + 1) / 2, (v / radius + 1) / 2);
     if (pigmentation) {
-      const r = Math.min(1, Math.hypot(u, v) / radius);
-      const c = pigmentation(u, v, r, Math.atan2(v, u));
+      // 着色用的半径按"超椭圆自身"重新归一：r=1 恰好落在轮廓上，
+      // 否则瞳缘的晕会落在形状外面，看起来像一圈描边。
+      const rr = exponent === 2
+        ? Math.min(1, Math.hypot(u, v) / radius)
+        : Math.min(1, Math.pow((Math.pow(Math.abs(u / ellipse[0] / radius), exponent)
+          + Math.pow(Math.abs(v / ellipse[1] / radius), exponent)), 1 / exponent));
+      const c = pigmentation(u, v, rr, Math.atan2(v / ellipse[1], u / ellipse[0]));
       colors.push(c.r, c.g, c.b);
     }
   };
@@ -186,7 +273,10 @@ export function eyeSurfaceGeometry(options: EyeSurfaceOptions) {
     const rr = radius * ring / rings;
     for (let i = 0; i < segments; i++) {
       const a = i / segments * Math.PI * 2;
-      emit(Math.cos(a) * rr * ellipse[0], Math.sin(a) * rr * ellipse[1]);
+      // 超椭圆的参数化：cos/sin 走指数后得到"上下收尖"的轮廓。
+      const ca = Math.cos(a), sa = Math.sin(a);
+      const shape = (t: number) => Math.sign(t) * Math.pow(Math.abs(t), exponent === 2 ? 1 : 2 / exponent);
+      emit(shape(ca) * rr * ellipse[0], shape(sa) * rr * ellipse[1]);
     }
   }
   // 中心扇形
@@ -210,68 +300,81 @@ export function eyeSurfaceGeometry(options: EyeSurfaceOptions) {
 
 /**
  * 虹膜着色：真实的虹膜不是一块橙黄玻璃。
- *   1) 底色由中心向外由金橙过渡到深棕（角膜缘处最深）；
- *   2) 放射纤维：96 根高频亮暗纤维 + 37 根低频组，纤维在领环处断开；
- *   3) 领环（collarette）：约 45% 半径处一圈亮金色环，是虹膜最集中的亮部；
- *   4) 隐窝：领环外一圈深色槽；
- *   5) 瞳孔缘：向竖瞳收成深褐，不留硬边；
- *   6) 外缘角膜缘暗环：把虹膜和巩膜压出一道分界。
+ *
+ * 之前两版都栽在同一个坑：**把"纹理对比"做成了一条条等宽的亮针**。
+ * 30 束裤丝 + 一圈纯白领环，在近景里读成太阳纹/罗盘/一枚琥珀纽扣——
+ * 眼睛的"活"不在纹理密度，而在**明暗的层次与不对称**：
+ *   1) 靠近瞳孔的虹膜最深（瞳孔不是一个贴上去的黑椭圆，而是"沉"下去的黑洞）；
+ *   2) 中圈一条宽而软的亮带（collarette）——但它的半径随角度起伏、亮度随
+ *      方位衰减，绝不能是一圈完美等高亮的银环；
+ *   3) 外圈压向暗褐，最外 10% 压成角膜缘近黑，把眼球从脸皮上"切"出来；
+ *   4) 上睑投影：虹膜上半被眼皮压暗将近一半——眼睛"在眶里"，不是发光的圆片；
+ *   5) 纤维只在**低对比**下存在：56 束哈希纤维，亮暗幅度不超过 0.06，
+ *      远看是均匀的琥珀质感，近看才出丝。
+ *
+ * 同时把整只眼压深、压暖：金眼之所以像玻璃珠，是因为它比周围的皮肤还亮。
+ * 真正的金瞳只在亮带处小面积发光，其余是深琥珀与焦褐。
  */
 export function eyeIrisPigmentation(completed: boolean) {
-  const p = dragonPalette(completed);
-  // 虹膜不是一块橙黄玻璃。真实的虹膜有四个可读的结构层：
-  //   1) 底色：中心（瞳孔缘）深褐，向领环提亮成蜜金，最外角膜缘再压深；
-  //   2) 放射纤维：大量细针状纤维，从瞳孔缘向领环方向收拢，
-  //      在领环处断开（不是一根根贯穿到角膜缘的直线）；
-  //   3) 领环（collarette）：约 0.42 半径处一圈亮金凸脊 + 外缘一圈隐窝暗槽；
-  //   4) 外缘的阶梯状隐窝斑块：虹膜表面上一圈粗糙的环状纹理。
-  const pupilRimTone = new THREE.Color(completed ? '#1e2408' : '#20140a');
-  const deepTone = new THREE.Color(completed ? '#5a4410' : '#5b3410');
-  const midTone = new THREE.Color(p.iris);
-  const brightTone = new THREE.Color(completed ? '#fff2b0' : '#ffd477');
-  const hotTone = new THREE.Color(completed ? '#fffbe0' : '#fff0b8');
-  const cryptTone = new THREE.Color(completed ? '#2a2210' : '#2c1806');
-  const limbalTone = new THREE.Color(p.limbal);
+  const hash = (n: number) => {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  // ---- 五级色阶：瞳孔缘焦褐 → 亮带 → 中带琥珀 → 外缘暗褐 → 角膜缘近黑 ----
+  // 注意：生产视图里龙头只有 ~200px 高，眼睛不到 30px。
+  // 上一版把虹膜压到 #7a4c0c 档，在近景里很"沉稳"，在真实尺寸下却读成两粒
+  // 暗褐小点——"眼神"恰恰来自**小尺寸下仍能辨认的亮琥珀 + 黑竖瞳**。
+  // 所以亮带与中带保留足够的饱和度，只把外缘与角膜缘压深，体积感由明暗梯度承担。
+  const rimTone = new THREE.Color(completed ? '#22360e' : '#3b2307');
+  // 亮带：带一点橙的金，绝不用纯白——纯白在暗虹膜上读成反光点。
+  const bandTone = new THREE.Color(completed ? '#d6ec97' : '#ffc95a');
+  const midTone = new THREE.Color(completed ? '#6f9a3a' : '#c1841a');
+  const outerTone = new THREE.Color(completed ? '#2a3d1a' : '#4a2a08');
+  const limbalTone = new THREE.Color(completed ? '#08130d' : '#0c0600');
+  const cryptTone = new THREE.Color(completed ? '#102014' : '#1c0e02');
   return (u: number, v: number, r: number, angle: number) => {
     const c = new THREE.Color();
-    // ---- 1) 底色：从瞳孔缘深褐 → 中带蜜金 → 外缘再压深 ----
-    if (r < 0.36) c.copy(pupilRimTone).lerp(deepTone, r / 0.36 * 0.7);
-    else c.copy(deepTone).lerp(midTone, Math.min(1, (r - 0.36) / 0.14));
-    c.lerp(midTone, 0.18);
-    c.lerp(brightTone, THREE.MathUtils.smoothstep(r, 0.36, 0.44) * 0.34);
-    c.lerp(deepTone, THREE.MathUtils.smoothstep(r, 0.5, 0.9) * 0.42);
-    // ---- 2) 放射纤维：92 根细针，按帧率抗混叠取 40 与 23 两档 ----
-    const fine = 0.5 + 0.5 * Math.sin(angle * 40 + r * 0.7);
-    const coarse = 0.5 + 0.5 * Math.sin(angle * 23 - r * 2.2 + 1.7);
-    // 纤维只在瞳孔缘 → 领环之间清晰，过领环后渐隐（真实虹膜的纤维是径向纤维束）
-    const fibreBand = THREE.MathUtils.smoothstep(r, 0.04, 0.14) * (1 - THREE.MathUtils.smoothstep(r, 0.72, 0.94));
-    const fibreStr = 0.16 + 0.1 * fine + 0.06 * coarse;
-    if (fibreBand > 0) {
-      c.lerp(hotTone, fibreBand * (0.2 * fine + 0.06 * coarse));
-      c.lerp(cryptTone, fibreBand * (0.42 * (1 - fine) + 0.12 * (1 - coarse)));
-      void fibreStr;
+    // 窄而软的亮带：半径随角度缓慢起伏（不是正圆），方位也让它时亮时暗。
+    // 亮带必须靠近瞳孔：离得太远就变成一圈大光晕，整只眼读成"琥珀圆盘"。
+    const bandR = 0.36 + 0.03 * Math.sin(angle * 3 + 0.7) + 0.015 * Math.sin(angle * 7 - 1.2);
+    const bandWidth = 0.13 + 0.03 * Math.sin(angle * 2 - 0.4);
+    const band = Math.exp(-Math.pow((r - bandR) / bandWidth, 2));
+    // ---- 1) 底色：瞳孔缘最深，亮带提亮，亮带外迅速压入暗褐 ----
+    c.copy(rimTone);
+    c.lerp(midTone, THREE.MathUtils.smoothstep(r, 0.16, 0.34));
+    c.lerp(bandTone, band * 0.8);
+    c.lerp(outerTone, THREE.MathUtils.smoothstep(r, Math.max(0.42, bandR), 0.74));
+    c.lerp(limbalTone, THREE.MathUtils.smoothstep(r, 0.8, 0.97));
+    // 整体不再压暗：小尺寸下需要的正是这一点亮度。
+    // ---- 2) 纤维：56 束，低对比、粗细不等，只在亮带附近可见 ----
+    const spokes = 56;
+    const cellF = (angle + Math.PI) / (Math.PI * 2) * spokes;
+    const cell = Math.floor(cellF);
+    const heir = hash(cell * 1.37 + 3.1), heir2 = hash(cell * 4.1 + 17);
+    const toCentre = Math.abs(cellF - cell - 0.5) * 2; // 0 = 纤维中心, 1 = 间隙
+    const core = 1 - THREE.MathUtils.smoothstep(toCentre, 0.35, 0.95);
+    // 纤维在瞳孔缘附近淡出、在角膜缘也淡出；亮带处最清楚
+    const fibreBand = THREE.MathUtils.smoothstep(r, 0.16, 0.3)
+      * (1 - THREE.MathUtils.smoothstep(r, 0.55, 0.78));
+    const strength = fibreBand * core * (0.55 + 0.45 * heir);
+    if (strength > 0) {
+      if (heir > 0.46) c.lerp(bandTone, strength * 0.06 * (0.4 + heir));
+      else c.lerp(cryptTone, strength * 0.16 * (1 - heir));
     }
-    // ---- 3) 领环（collarette）：亮金凸脊，是虹膜最亮的一圈 ----
-    const collar = Math.max(0, 1 - Math.abs(r - 0.42) / 0.055);
-    if (collar > 0) c.lerp(hotTone, collar * collar * 0.62);
-    // 领环外一圈隐窝暗槽（颜色更深、有粗糙的径向刻痕）
-    const crypt = Math.max(0, 1 - Math.abs(r - 0.52) / 0.06);
-    if (crypt > 0) {
-      const notch = 0.5 + 0.5 * Math.sin(angle * 26 + 0.6);
-      c.lerp(cryptTone, crypt * (0.2 + 0.3 * notch));
-    }
-    // ---- 4) 外缘阶梯状隐窝斑块：环状的深浅台阶，不用噪声 ----
-    const stair = Math.floor(r * 14) / 14;
-    const patch = 0.5 + 0.5 * Math.sin(angle * 13 + stair * 9.1);
-    if (r > 0.55) c.lerp(cryptTone, 0.16 * patch * THREE.MathUtils.smoothstep(r, 0.55, 0.82));
-    // ---- 5) 瞳孔缘：向竖瞳压深，与瞳孔无缝 ----
-    const pupilEdge = 1 - THREE.MathUtils.clamp((r - 0.05) / 0.12, 0, 1);
-    if (pupilEdge > 0) c.lerp(pupilRimTone, pupilEdge * 0.85);
-    // ---- 6) 角膜缘暗环 ----
-    const limbal = THREE.MathUtils.clamp((r - 0.86) / 0.18, 0, 1);
-    c.lerp(limbalTone, limbal * limbal * 0.7);
-    // 极轻微的明度斑驳，避免整片平涂
-    c.offsetHSL(0, Math.sin(angle * 17 + r * 11) * 0.004, Math.sin(angle * 29 + r * 15) * 0.012);
+    // 隐窝：亮带外缘一圈断续的深色坑（不是一整圈暗环）
+    const crypt = Math.exp(-Math.pow((r - bandR - bandWidth * 0.95) / 0.1, 2));
+    if (crypt > 0) c.lerp(cryptTone, crypt * (0.1 + 0.12 * hash(cell * 2.3 + 5)));
+    // ---- 3) 上睑投影：虹膜上半被眼皮压暗，越靠上越深 ----
+    c.multiplyScalar(1 - 0.52 * THREE.MathUtils.smoothstep(v, -0.02, 0.28));
+    // 下缘也收一点：眼球是球，不是发光圆片
+    c.multiplyScalar(1 - 0.2 * THREE.MathUtils.smoothstep(-v, 0.14, 0.36));
+    // 外眼角一侧再压一档（眼裂两端本来就背光）
+    c.multiplyScalar(1 - 0.12 * THREE.MathUtils.smoothstep(Math.abs(u), 0.2, 0.42));
+    // ---- 4) 角膜缘：最外圈压成近黑，与巩膜/眼睑压出分界 ----
+    const limbal = THREE.MathUtils.smoothstep(r, 0.86, 0.99);
+    c.lerp(limbalTone, limbal * 0.97);
+    // 极轻微明度斑驳，避免整片平涂
+    c.offsetHSL((heir - 0.5) * 0.008, (heir2 - 0.5) * 0.02, (heir2 - 0.5) * 0.012);
     return c;
   };
 }
@@ -289,12 +392,22 @@ export interface EyelidOptions {
   aperture: [number, number];
   /** 眼裂中心的上移量（弧度，正 = 向上）。 */
   skew?: number;
+  /** 眼裂的"吊角"：整只眼绕中心倾斜（弧度，正 = 外眼角抬高）。 */
+  cant?: number;
+  /** 上睑对眼裂的压缩比例：0.8 = 上睑压下来盖住虹膜上沿（重睑/眯眼）。 */
+  upperLid?: number;
   /** 外缘相对眼裂的额外角宽 [u, v]。 */
   spread?: [number, number];
   /** 整片眼睑的鼓起高度（眼球局部单位）。 */
   puff?: number;
   /** 睑缘卷边高度。 */
   lip?: number;
+  /** 上睑褶的深度：褶线以上是一道压进眼窝的沟，褶线以下才是睑板。 */
+  crease?: number;
+  /** 上睑褶所在的径向位置（t，0 = 睑缘）。 */
+  creaseAt?: number;
+  /** 眼睑皮肤的细褶幅度（让睑面不是一块光板）。 */
+  ripple?: number;
   /** 沿径向的环数。 */
   rings?: number;
   /** 沿眼裂一圈的分段。 */
@@ -306,12 +419,23 @@ export interface EyelidOptions {
 }
 export function eyelidPatchGeometry(options: EyelidOptions) {
   const {
-    aperture, skew = 0, spread = [0.55, 0.5], puff = 0.02, lip = 0.012,
-    rings = 14, segments = 96, axes = EYE_AXES, pigmentation,
+    aperture, skew = 0, cant = 0, upperLid = 1, spread = [0.55, 0.5], puff = 0.02, lip = 0.012,
+    crease = 0, creaseAt = 0.34, ripple = 0.006, rings = 14, segments = 96, axes = EYE_AXES, pigmentation,
   } = options;
   const [a, b] = aperture;
+  const cosC = Math.cos(cant), sinC = Math.sin(cant);
   const positions: number[] = [], colors: number[] = [], indices: number[] = [];
   const angleAt = (i: number) => i / segments * Math.PI * 2;
+  /** 眼裂轮廓（含吊角 + 上睑压缩）。 */
+  const apertureAt = (angle: number): [number, number] => {
+    const cu = Math.cos(angle), sv = Math.sin(angle);
+    const upper = sv > 0;
+    // 上睑压下来：上半圈收一点，眼裂上沿更平、更贴近瞳孔上端。
+    const innerU = a * cu;
+    const innerV = b * sv * (upper ? upperLid : 1) + skew;
+    // 吊角：整只眼绕中心旋转，外眼角被抬高、内眼角被压低。
+    return [innerU * cosC - innerV * sinC, innerU * sinC + innerV * cosC];
+  };
   const radiusAt = (t: number, angle: number): [number, number] => {
     const cu = Math.cos(angle), sv = Math.sin(angle);
     const upper = sv > 0;
@@ -319,18 +443,25 @@ export function eyelidPatchGeometry(options: EyelidOptions) {
     // 下睑：外缘只铺到颧骨上方，内侧眼角上收。
     const sideBias = 0.86 + 0.26 * cu + 0.16 * cu * cu;
     const rise = upper ? 1.0 + 0.18 * cu : 0.5 - 0.06 * cu;
-    const innerU = a * cu, innerV = b * sv + skew;
+    const [innerU, innerV] = apertureAt(angle);
     const outerU = a * cu * sideBias + spread[0] * cu;
     const outerV = b * sv * sideBias + (upper ? 1 : -1) * spread[1] * rise;
     return [innerU + (outerU - innerU) * t, innerV + (outerV - innerV) * t];
   };
-  const liftAt = (t: number) => {
+  const liftAt = (t: number, angle: number) => {
     // t=0 在睑缘：一段薄卷边；向外鼓成睑板体积；到眶缘再压平，
     // 这样眼睑读成"一片包在眼球上的皮肉"，不是一只光滑的甜甜圈。
     const roll = lip * Math.exp(-t * 14);
-    const puffCurve = Math.sin(Math.PI * Math.pow(t, 0.62));
-    const settle = 1 - THREE.MathUtils.smoothstep(t, 0.78, 1);
-    return 0.0018 + roll + puff * puffCurve * settle;
+    // 睑板体积只鼓在睑缘外侧不远的地方；到眶缘必须摊平埋进骨面。
+    const puffCurve = Math.exp(-Math.pow((t - 0.22) / 0.2, 2));
+    const settle = 1 - THREE.MathUtils.smoothstep(t, 0.55, 1);
+    // 上睑褶：睑板之上压进一道浅沟（真实的上眼睑是"皮褶 + 睑板"两段，
+    // 一整片鼓起的圆环读成橡皮眼罩）。只在虹膜上沿那一段（angle 上半）生效。
+    const upperWeight = THREE.MathUtils.smoothstep(Math.sin(angle), -0.15, 0.55);
+    const fold = crease * upperWeight * Math.exp(-Math.pow((t - creaseAt) / 0.1, 2));
+    // 眼睑细褶：几条沿眼裂方向的软波，睑面因此有皮肤质感
+    const wrinkle = ripple * Math.sin(angle * 9 + t * 4.2) * Math.pow(t, 1.4) * (1 - THREE.MathUtils.smoothstep(t, 0.7, 1));
+    return 0.0018 + roll + puff * puffCurve * settle - fold + wrinkle;
   };
   for (let ring = 0; ring <= rings; ring++) {
     const t = ring / rings;
@@ -339,7 +470,7 @@ export function eyelidPatchGeometry(options: EyelidOptions) {
       const [u, v] = radiusAt(t, angle);
       const p = eyeSurfacePoint(u, v, axes);
       const n = eyeSurfaceNormal(p, axes);
-      p.addScaledVector(n, liftAt(t));
+      p.addScaledVector(n, liftAt(t, angle));
       // 外沿略微向眶后收，别亮亮地浮在眼窝里
       p.z -= 0.03 * THREE.MathUtils.smoothstep(t, 0.6, 1);
       positions.push(p.x, p.y, p.z);
@@ -472,70 +603,92 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   head.name = 'living-head';
   root.add(head);
   const materials: THREE.Material[] = [];
-  const material = (color: string, roughness = 0.48, metalness = 0.12) => {
+  // 龙的皮肤/鳞/角是哑光漆面 + 微金属，不是上了一层油。
+  // 旧版默认 clearcoat 0.18 + roughness 0.48 + metalness 0.12，在暖色摄影棚
+  // 环境贴图下整张脸糊成一层湿塑料膜——这是"油腻"的主因。
+  // 这里把默认值压到近乎哑光；只有眼睛自己另配高光材质，
+  // 于是"哑光的脸 + 湿润的眼"形成对比，眼神才立得起来。
+  const material = (color: string, roughness = 0.66, metalness = 0.04) => {
     const m = new THREE.MeshPhysicalMaterial({
       color, roughness, metalness,
-      clearcoat: 0.18, clearcoatRoughness: 0.35,
-      // 场景里有程序化环境贴图；给一个适中的反射强度，金鳞才有金属高光
-      envMapIntensity: 0.65,
+      clearcoat: 0.015, clearcoatRoughness: 0.7,
+      // 场景里有程序化环境贴图；反射强度压低，金鳞只留一层柔光
+      envMapIntensity: 0.26,
     });
     materials.push(m);
     return m;
   };
-  const skin = material(palette.skin, 0.5, 0.2);
-  const scaleMat = material(palette.scales, 0.36, 0.3);
+  // 皮肤/吻部是哑光皮革：粗糙度拉到 0.9、金属度归零、无清漆。
+  // 旧版这里残留的高光（鼻梁上一条白亮）把整张脸读成"抹了油"——
+  // 龙的皮肤是鳞间的一层干皮，不该有塑料感的高光带。
+  // 高光全部留给眼睛与鳞片，脸面只靠受光方向读出体积。
+  const skin = material(palette.skin, 0.92, 0.0);
+  skin.clearcoat = 0;
+  skin.envMapIntensity = 0.12;
+  skin.specularIntensity = 0.35;
+  const scaleMat = material(palette.scales, 0.7, 0.04);
   scaleMat.color.set('#ffffff');
   scaleMat.side = THREE.DoubleSide;
   scaleMat.vertexColors = true;
-  scaleMat.envMapIntensity = 0.95;
-  const ridge = material(palette.highlight, 0.46, 0.2);
-  ridge.envMapIntensity = 0.8;
-  const crease = material(completed ? '#344c26' : '#513a24', 0.75, 0);
-  const horn = material(palette.horn, 0.4, 0.04);
-  const hornGradient = material('#ffffff', 0.4, 0.05);
+  scaleMat.envMapIntensity = 0.2;
+  // 鳞片的高光靠自身的顶点色（鳞心亮、鳞缘暗），材质本身不再加反射。
+  scaleMat.specularIntensity = 0.5;
+  const ridge = material(palette.highlight, 0.76, 0.02);
+  ridge.envMapIntensity = 0.16;
+  const crease = material(completed ? '#344c26' : '#4a3018', 0.9, 0);
+  const horn = material(palette.horn, 0.62, 0.02);
+  horn.clearcoat = 0.01;
+  const hornGradient = material('#ffffff', 0.64, 0.02);
   hornGradient.vertexColors = true;
-  const hornTip = material(palette.hornTip, 0.52, 0.03);
-  const maneGradient = material('#ffffff', 0.58, 0.05);
+  hornGradient.clearcoat = 0.01;
+  const hornTip = material(palette.hornTip, 0.7, 0.02);
+  const maneGradient = material('#ffffff', 0.7, 0.03);
   maneGradient.vertexColors = true;
-  const maneLight = material(palette.maneLight, 0.58, 0.05);
+  const maneLight = material(palette.maneLight, 0.7, 0.03);
   maneLight.vertexColors = true;
-  const tooth = material(palette.tooth, 0.3, 0.02);
-  const accent = material(palette.flank, 0.48, 0.15);
-  const jade = material(palette.jade, 0.45, 0.08);
-  const oral = material(palette.oral, 0.86, 0);
+  const tooth = material(palette.tooth, 0.5, 0.02);
+  const accent = material(palette.flank, 0.7, 0.04);
+  const jade = material(palette.jade, 0.66, 0.03);
+  const oral = material(palette.oral, 0.92, 0);
   // 鼻孔内壁是湿润黏膜，不是两个黑洞；但要足够暗，否则在金色吻部上像第二对眼睛
-  const mucosa = material(palette.mucosa, 0.34, 0);
+  const mucosa = material(palette.mucosa, 0.55, 0);
   const nostrilDepth = new THREE.MeshStandardMaterial({
     // 洞口内壁是骨腔的暗面，只留一点点暖调，绝不能是粉色的"第二个眼球"
     color: new THREE.Color(palette.dark).lerp(new THREE.Color(palette.mucosa), 0.16),
-    roughness: 0.72, metalness: 0,
+    roughness: 0.9, metalness: 0,
   });
   materials.push(nostrilDepth);
-  const gum = material(palette.gum, 0.42, 0);
-  const tongueMat = material(palette.tongue, 0.36, 0);
+  const gum = material(palette.gum, 0.6, 0);
+  const tongueMat = material(palette.tongue, 0.55, 0);
   // 眼睛的虹膜/瞳孔/巩膜改走顶点色（球面纹理），这里只留眼睑与睫毛的哑光材质。
   const eyelash = material(completed ? '#1d4a3a' : '#2b1a0c', 0.6, 0.02);
   // 高光点：主点小而锐（光源反射），次点更小更暗（环境反射），第三点极暗（对侧补光）。
-  const catchlight = new THREE.MeshBasicMaterial({ color: '#fff8ea', transparent: true, opacity: 0.92, depthWrite: false });
+  // 高光不能是纯白实心片：纯白片在暗虹膜上读成"贴上去的白圆点"。
+  // 用半透明的暖白 + 沿边缘变淡的 alpha 感（靠两层叠出软边）。
+  const catchlight = new THREE.MeshBasicMaterial({ color: '#fffaf0', transparent: true, opacity: 0.92, depthWrite: false });
   materials.push(catchlight);
-  const catchlightSoft = new THREE.MeshBasicMaterial({ color: '#fff3d6', transparent: true, opacity: 0.5, depthWrite: false });
+  const catchlightSoft = new THREE.MeshBasicMaterial({ color: '#ffe9c2', transparent: true, opacity: 0.4, depthWrite: false });
   materials.push(catchlightSoft);
+  // 光晕层：贴在角膜外面一层极低透明度的大椭圆，把硬边小点"化开"成肉眼里的反光。
+  const catchlightHalo = new THREE.MeshBasicMaterial({ color: '#ffe7bd', transparent: true, opacity: 0.16, depthWrite: false });
+  materials.push(catchlightHalo);
   const cornea = new THREE.MeshPhysicalMaterial({
     // 角膜必须近乎全透：白色 opacity 叠在瞳孔上会把竖瞳冲成灰带，
-    // 只剩镜面反射 + 两点高光表现"湿润"。
-    color: '#ffffff', transparent: true, opacity: 0.012, roughness: 0.03, metalness: 0,
-    clearcoat: 0.7, clearcoatRoughness: 0.02, depthWrite: false, side: THREE.DoubleSide,
+    // 湿润感交给镜面反射 + 贴着角膜的窗形高光。
+    color: '#ffffff', transparent: true, opacity: 0.02, roughness: 0.045, metalness: 0,
+    clearcoat: 1.0, clearcoatRoughness: 0.04, depthWrite: false, side: THREE.DoubleSide,
   });
-  cornea.specularIntensity = 0.7;
-  cornea.envMapIntensity = 1.2;
+  cornea.specularIntensity = 1.0;
+  cornea.envMapIntensity = 1.35;
   materials.push(cornea);
   // 虹膜与瞳孔走顶点色：球面纹理（纤维、领环、角膜缘）全在顶点色里，材质底色必须为白。
   const irisMat = new THREE.MeshPhysicalMaterial({
-    color: '#ffffff', vertexColors: true, roughness: 0.34, metalness: 0.04, clearcoat: 0.55, clearcoatRoughness: 0.08,
+    color: '#ffffff', vertexColors: true, roughness: 0.62, metalness: 0.02, clearcoat: 0.12, clearcoatRoughness: 0.3,
   });
-  irisMat.emissive = new THREE.Color(completed ? '#3d2600' : '#4a2400');
-  irisMat.emissiveIntensity = 0.08;
-  irisMat.envMapIntensity = 0.55;
+  // 虹膜不能自发光：一层暖色 emissive 会把琥珀金冲成一块发光的奶油贴片。
+  irisMat.emissive = new THREE.Color(completed ? '#0f0c02' : '#170d02');
+  irisMat.emissiveIntensity = 0.12;
+  irisMat.envMapIntensity = 0.22;
   materials.push(irisMat);
   const pupilMat = new THREE.MeshPhysicalMaterial({
     color: '#050505', vertexColors: false, roughness: 1, metalness: 0,
@@ -543,23 +696,24 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     clearcoat: 0, specularIntensity: 0, envMapIntensity: 0,
   });
   materials.push(pupilMat);
-  // 眼睑外皮：与皮肤同色但更薄、更湿（眼睑皮肤带一点油光）。
+  // 眼睑外皮：与皮肤同色但略薄；睑缘一圈压深成眼线。
   // 走顶点色：睑缘一圈压暗、眶缘恢复皮肤色，眼睑与面骨之间只用颜色过渡。
+  // 眼睑同样是哑光皮肤，全脸唯一的高光来自眼睛本身。
   const lidMat = new THREE.MeshPhysicalMaterial({
-    color: '#ffffff', vertexColors: true, roughness: 0.58, metalness: 0.12, clearcoat: 0.12, clearcoatRoughness: 0.45,
-    envMapIntensity: 0.55, side: THREE.DoubleSide,
+    color: '#ffffff', vertexColors: true, roughness: 0.66, metalness: 0.04, clearcoat: 0.03, clearcoatRoughness: 0.6,
+    envMapIntensity: 0.38, side: THREE.DoubleSide,
   });
   materials.push(lidMat);
   const lidMatInner = lidMat.clone();
   lidMatInner.color = new THREE.Color(palette.mucosa);
-  lidMatInner.roughness = 0.55;
+  lidMatInner.roughness = 0.6;
   lidMatInner.metalness = 0;
   materials.push(lidMatInner);
   // 睑缘湿边（泪膜反光）：一圈极窄的冷白高光，只在眼裂轮廓内侧。
-  const wetLineMat = new THREE.MeshBasicMaterial({ color: '#fff6e6', transparent: true, opacity: 0.13, depthWrite: false });
+  const wetLineMat = new THREE.MeshBasicMaterial({ color: '#fff6e6', transparent: true, opacity: 0.24, depthWrite: false });
   materials.push(wetLineMat);
   // 眼线：沿眼缘的一道深色湿边（不是黑圈，是内衬阴影 + 少量黏液）
-  const lashLineMat = new THREE.MeshPhysicalMaterial({ color: completed ? '#10241e' : '#1d1206', roughness: 0.7, metalness: 0 });
+  const lashLineMat = new THREE.MeshPhysicalMaterial({ color: completed ? '#10241e' : '#150d03', roughness: 0.72, metalness: 0 });
   materials.push(lashLineMat);
   const sphere = new THREE.SphereGeometry(1, 28, 20);
   const mesh = (g: THREE.BufferGeometry, m: THREE.Material, name: string, parent: THREE.Object3D = head) => {
@@ -730,27 +884,23 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   const eyes: THREE.Group[] = [];
   const gazeGroups: THREE.Group[] = [];
   const eyePivots: number[] = [];
-  // 巩膜顶点色：奶黄底，向眼角略偏红，带几条极淡的血丝（用顶点色而不是浮线）。
-  const scleraPigment = (u: number, v: number, r: number, angle: number) => {
-    const c = new THREE.Color(palette.sclera).multiplyScalar(0.5);
-    c.lerp(new THREE.Color(completed ? '#a8b890' : '#c8a870'), (1 - r) * 0.18);
-    const vein = Math.pow(Math.max(0, Math.sin(angle * 23 + r * 6.3 + Math.sin(angle * 4) * 1.8)), 18);
-    c.lerp(new THREE.Color(completed ? '#5e5230' : '#9e6630'), vein * (0.3 + r * 0.35));
-    // 眼角处偏红（眼裂两端）
-    c.lerp(new THREE.Color(completed ? '#6e6440' : '#b06e34'), Math.pow(Math.abs(Math.cos(angle * 0.5)), 6) * r * 0.4);
-    return c;
-  };
+  // 巩膜材质：顶点色（眼白、血丝、上睑投影都在顶点色里）。
   const scleraMat = new THREE.MeshPhysicalMaterial({
-    color: '#ffffff', vertexColors: true, roughness: 0.24, metalness: 0.04, clearcoat: 0.6, clearcoatRoughness: 0.15,
+    color: '#ffffff', vertexColors: true, roughness: 0.36, metalness: 0.02, clearcoat: 0.5, clearcoatRoughness: 0.1,
   });
-  scleraMat.envMapIntensity = 0.85;
+  scleraMat.envMapIntensity = 0.7;
   materials.push(scleraMat);
   for (const s of [-1, 1]) {
     const eye = new THREE.Group();
     eye.name = s < 0 ? 'eye' : 'eye-far';
     // 眼球中心在眶窝中后部，前表面（含角膜）略低于眉骨与眶缘：
     // 眼裂露在眶口，眶外的球面被睑皮盖住，不再是一颗贴在脸上的玻璃球。
-    eye.position.set(s * 0.66, 0.66, 0.33);
+    // 眼球必须**嵌进**眶口里，而不是浮在脸前。
+    // 眼睛在 z=0.3 时，前表面 ≈0.49，而眶口周围的颅骨面只有 0.23~0.29，
+    // 整颗球比脸鼓出 0.2 个单位——近景里就是一片扣在脸上的"护目镜镜片"。
+    // 现在把眼球放到 z=0.18：前表面 ≈0.37，与眶缘骨面齐平，
+    // 挖出来的眼窝（洞口 z 从 -0.13 到 0.33）正好把它收进去，只剩睑缘露在眶口。
+    eye.position.set(s * 0.65, 0.71, 0.3);
     eye.scale.setScalar(1.0);
     // 眼球光轴朝正前方（只留很小外张，保持立体感）。
     // 之前 ±0.5 rad（≈29°）外张，正面看两只瞳各看一边，整张脸读成"斗鸡眼/外斜视"。
@@ -764,31 +914,68 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     eye.add(gazeGroup);
     gazeGroups.push(gazeGroup);
 
-    // 巩膜：只做眼裂里的那一小片，不是整颗球——整颗球会鼓出眼窝变成奶白玻璃球。
-    const scleraGeo = eyeSurfaceGeometry({
-      radius: 1.22, segments: 80, rings: 40, lift: 0.0, axes: EYE_AXES, pigmentation: scleraPigment,
+    // 眶内衬：眼窝是一个挖出来的洞，洞壁不能是"空心的颅骨"。
+    // 一块比眼球略大的深色球面垫在眼球**后面**，把洞壁与外层皮肤隔开，
+    // 眶缘因此有一圈自然的暗内衬（也挡住背后那层被挖穿的骨面）。
+    const socketLiner = mesh(
+      eyeDomeGeometry({ radius: 0.95, segments: 64, rings: 20, ellipse: [1.0, 0.95], axes: [0.3, 0.26, 0.24] }),
+      new THREE.MeshStandardMaterial({
+        color: new THREE.Color(completed ? '#0d1f18' : '#2a1505'),
+        roughness: 0.95, metalness: 0,
+      }),
+      'orbital-liner', eye,
+    );
+    socketLiner.position.z = -0.1;
+    socketLiner.castShadow = false;
+    socketLiner.renderOrder = 0;
+
+    // 巩膜（眼球的可见部分）：贴合眼裂的椭圆穹顶。
+    // 旧版用 eyeSurfaceGeometry 贴 0.62 rad 的球壳，边缘会从侧面露出来（一块带直边的方块）；
+    // 改用整颗闭合椭球后，因为眼眶必须比眼球宽一圈，整颗球又会从眶口鼓出来，
+    // 从侧面看是一颗挂在脸上的球。穹顶是折中：正面盖满眼裂、
+    // 四周收在睑皮底下，任何角度都看不到它的边界。
+    const scleraGeo = eyeDomeGeometry({
+      radius: 0.74, segments: 72, rings: 30, ellipse: [1.0, 0.95], axes: EYE_AXES,
+      pigmentation: (u, v, r, angle) => {
+        const pale = new THREE.Color(completed ? '#6d7c4a' : '#8d6a34');
+        const deep = new THREE.Color(completed ? '#3a4526' : '#5c4020');
+        const c = deep.clone().lerp(pale, 0.3 + 0.25 * (1 - r));
+        // 血丝：越靠眼角、越靠外缘越明显
+        const vein = Math.pow(Math.max(0, Math.sin(angle * 23 + r * 6.3 + Math.sin(angle * 4) * 1.8)), 18);
+        c.lerp(new THREE.Color(completed ? '#3f3420' : '#6a3218'), vein * (0.22 + r * 0.3));
+        // 眼角偏红（眼裂两端）
+        c.lerp(new THREE.Color(completed ? '#463a24' : '#70331a'), Math.pow(Math.abs(Math.cos(angle * 0.5)), 6) * r * 0.35);
+        // 上睑投影：眼白上缘被眼睑压暗，眼睛才有"陷在眶里"的体积
+        c.multiplyScalar(1 - 0.4 * THREE.MathUtils.smoothstep(v, 0.1, 0.42));
+        // 边缘压暗，与睑皮/眶内阴影衔接
+        c.multiplyScalar(1 - 0.42 * THREE.MathUtils.smoothstep(r, 0.7, 1.0));
+        return c;
+      },
     });
     const sclera = mesh(scleraGeo, scleraMat, 'eye-globe', eye);
     sclera.frustumCulled = false;
-    // 虹膜：约 ±10°，正好填满眼裂宽度、上下各留一条很窄的巩膜；
-    // 带放射纤维、领环、隐窝、角膜缘暗环的顶点色。
     const irisGeo = eyeSurfaceGeometry({
-      radius: 0.43, segments: 144, rings: 40, lift: 0.0045, centerV: 0.068, ellipse: [1.02, 0.88],
+      radius: 0.5, segments: 160, rings: 48, lift: 0.0045, centerV: 0.05, ellipse: [0.92, 1.06],
       axes: EYE_AXES, pigmentation: eyeIrisPigmentation(completed),
     });
     const irisMesh = mesh(irisGeo, irisMat, 'eye-iris', gazeGroup);
     irisMesh.renderOrder = 1;
 
-    // 竖瞳：球面上的一片窄椭圆（左右 ±1.4°、上下 ±13°），上下几乎贯穿虹膜，
-    // 这正是龙/猫的竖瞳比例；边缘向虹膜压深。
+    // 竖瞳：球面上的一片窄椭圆，上下几乎顶到眼裂边缘、边缘收成尖端，
+    // 这正是龙/猫的竖瞳比例。旧版瞳孔半径 0.40 + 椭圆 [0.13, 1.25]
+    // 竖向半高 0.5 rad，远超虹膜 0.378，被睑缘硬切成一条"黑胶带"。
+    // 现在瞳孔完全落在虹膜内，两端收尖，瞳缘向虹膜压深。
     const pupilGeo = eyeSurfaceGeometry({
-      radius: 0.4, segments: 64, rings: 32, centerV: 0.068, ellipse: [0.13, 1.25], lift: 0.0075,
+      radius: 0.4, segments: 110, rings: 44, centerV: 0.03, ellipse: [0.135, 0.5], exponent: 1.45, lift: 0.0075,
       axes: EYE_AXES,
       pigmentation: (_u, _v, r, angle) => {
         // 瞳孔中心纯黑，边缘微暖（虹膜从瞳孔边缘透过来的一点光）
-        const c = new THREE.Color(completed ? '#050a07' : '#060805');
-        const edge = Math.pow(r, 3.2);
-        c.lerp(new THREE.Color(completed ? '#3a2c10' : '#3b2208'), edge * 0.5);
+        const c = new THREE.Color(completed ? '#030604' : '#040302');
+        const edge = Math.pow(r, 2.4);
+        c.lerp(new THREE.Color(completed ? '#1d2a0e' : '#241404'), edge * 0.36);
+        // 瞳孔边缘加一圈极窄的深褐晕，竖瞳不会像贴上去的黑条
+        const halo = THREE.MathUtils.smoothstep(r, 0.86, 1.0);
+        c.lerp(new THREE.Color(completed ? '#14200c' : '#1a1004'), halo * 0.55);
         void angle;
         return c;
       },
@@ -798,28 +985,33 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
 
     // 角膜：盖住虹膜+瞳孔那一片的湿润玻璃壳，向上凸起一点形成"眼角膜弓"。
     const corneaGeo = eyeSurfaceGeometry({
-      radius: 0.52, segments: 72, rings: 20, lift: 0.0125, centerV: 0.068, ellipse: [1.02, 0.89], axes: EYE_AXES,
+      radius: 0.56, segments: 80, rings: 24, lift: 0.016, centerV: 0.05, ellipse: [0.86, 1.04], axes: EYE_AXES,
     });
     const corneaMesh = mesh(corneaGeo, cornea, 'corneal-shell', gazeGroup);
     corneaMesh.castShadow = false;
     corneaMesh.renderOrder = 3;
 
-    // 角膜弧高光：窗形反光（一条斜置的亮条 + 两点），全部贴着角膜表面。
-    const highlightSpot = (name: string, az: number, el: number, w: number, h: number, mat: THREE.Material, order: number) => {
+    // 角膜弧高光：一块宽的窗形反光 + 两点小反射，全部贴在角膜表面。
+    // "有神"最关键的不是虹膜纹理，而是角膜上那块大而软的环境窗反射：
+    // 旧版只有两个小圆点，眼睛读成贴片；现在主反光拉成横向的长条窗，
+    // 边缘用低透明度的第二层叠出柔和过渡。
+    const highlightSpot = (name: string, az: number, el: number, w: number, h: number, mat: THREE.Material, order: number, rotate = 0, lift = 0.019) => {
       const g = eyeSurfaceGeometry({
-        radius: 0.6, segments: 24, rings: 6, centerU: az, centerV: el, ellipse: [w / 3.2, h / 3.2], lift: 0.0145, axes: EYE_AXES,
+        radius: 0.62, segments: 28, rings: 8, centerU: az, centerV: el, ellipse: [w, h], rotate, lift, axes: EYE_AXES,
       });
       const m = mesh(g, mat, name, gazeGroup);
       m.castShadow = false;
       m.renderOrder = order;
       return m;
     };
-    // 主高光：左上方一块小的方形窗光（来源：摄影棚主灯）
-    highlightSpot('eye-catchlight', -0.13, 0.175, 0.085, 0.11, catchlight, 6);
-    // 次高光：右上角环境反射的一点，更小更暗
-    highlightSpot('eye-catchlight-soft', 0.16, 0.135, 0.04, 0.05, catchlightSoft, 6);
-    // 第三点：下方补光的极淡反射，让眼睛不"死黑"
-    highlightSpot('eye-catchlight-fill', 0.07, -0.11, 0.028, 0.028, catchlightSoft, 6);
+    // 主反光：左上一块横向的窗光（摄影棚主灯在角膜上的映照），
+    // 外面先垫一层更大的低透明度光晕，反光才有"光"的软边而不是贴纸的硬边。
+    highlightSpot('eye-window-halo', -0.1, 0.19, 0.2, 0.075, catchlightHalo, 6, -0.32, 0.0165);
+    highlightSpot('eye-window', -0.1, 0.19, 0.125, 0.032, catchlightSoft, 7, -0.32);
+    // 锐利小块：窗的转角处更亮的一小段，给反光一个"焦点"
+    highlightSpot('eye-catchlight', -0.2, 0.16, 0.031, 0.042, catchlight, 8, 0.5);
+    // 次高光：右下一小块更弱的反射，与主点成对角线
+    highlightSpot('eye-catchlight-soft', 0.2, -0.09, 0.022, 0.026, catchlightSoft, 8, -0.35);
 
     // 眼睑：一整圈环状睑皮围出杏仁眼裂——眼球被"眼皮包住"，而不是两片叶子贴在脸上。
     //   内缘 = 眼裂轮廓（睑缘，最厚、带卷边 lip）；
@@ -829,21 +1021,46 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     // 关键是"巩膜不外露"：睑皮内缘正好落进眼裂轮廓内侧一点（内沿落在虹膜上），
     // 眼裂里看到的几乎只有虹膜+瞳孔+上下两窄条泪膜边——那是龙的眼睛，
     // 不是一颗露出大片眼白的玻璃球。
-    const EYE_APERTURE: [number, number] = [0.45, 0.208];
-    const EYE_SKEW = 0.062;
+    const EYE_APERTURE: [number, number] = [0.68, 0.36];
+    const EYE_SKEW = 0.075;
     // 睑皮从眼裂一路铺到眼球背面（外沿埋在颅骨里）：颅骨外露出的每一寸都是眼睑皮肤，
     // 眼窝里不会有一圈奶白巩膜或橙色眶环。
+    // 睑皮必须铺到眼球背侧，否则整颗球的轮廓会从睑皮后面露出来（侧看就是一颗
+    // 挂在脸上的球）。眼睑现在是"球上的一整片皮"：从眼裂一路铺到眶后，边缘
+    // 与颅骨皮肤同色、并且被眶缘挡住，所以看起来不是环，而是眼睛周围的一块睑面。
+    // 眼睑外缘要**宽于**眼裂、但窄于眼球穹顶——外沿在眶口以内，
+    // 嵌进挖好的眼窝里，不会被颅骨切成一片片直边。旧版 spread 1.15 rad
+    // 铺得比眼眶还大，整片睑皮被眶缘切开成一块块多边形，这就是近景里
+    // 眼睛周围那些"裂开的皮肤块"。
     const lidGeo = eyelidPatchGeometry({
-      aperture: EYE_APERTURE, skew: EYE_SKEW, spread: [1.45, 1.35],
-      puff: 0.011, lip: 0.006, rings: 30, segments: 144, axes: EYE_AXES,
+      aperture: EYE_APERTURE, skew: EYE_SKEW, cant: s * 0.115, upperLid: 0.86,
+      spread: [0.42, 0.46],
+      puff: 0.008, lip: 0.0045, crease: 0.007, creaseAt: 0.34, ripple: 0.0018,
+      rings: 34, segments: 144, axes: EYE_AXES,
       pigmentation: (t: number, angle: number) => {
-        // 睑缘 2% 内压深（眼线），再往外已是皮肤色——窄到只有一条线。
-        const edge = THREE.MathUtils.clamp((t - 0.012) / 0.03, 0, 1);
-        const skinTone = new THREE.Color(completed ? palette.skinMuzzle : palette.skinLight);
-        skinTone.lerp(new THREE.Color(palette.skin), 0.45 * (1 - THREE.MathUtils.smoothstep(t, 0.2, 0.9)));
+        // 睑缘：前 12% 从深褐眼线过渡到皮肤色。旧版只有 2%，睑缘几乎看不见，
+        // 眼球像直接贴在脸上；现在有一道清晰的湿边眼线把眼裂"收"住。
+        const edge = THREE.MathUtils.smoothstep(t, 0.01, 0.12);
+        // 睑皮的颜色必须**直接从眼睛所在的骨面采样**：
+        // 旧版按局部环形坐标伪造一个位置去取色，取到的是额头/鼻梁的颜色，
+        // 于是眼睑成了脸上一块颜色不对的"棕色补丁"（正面看最明显）。
+        // 眼睑相对眼球从眼裂向外扩约一个球半径，所以实际骨面位置在
+        // (eye 中心 + 球面点的朝向 × 眼球尺寸) 附近；t 越大越靠眶缘。
+        const radial = 0.42 + t * 0.34;
+        const tx = Math.cos(angle) * radial * 0.62;
+        const ty = Math.sin(angle) * radial * 0.5;
+        const skinTone = dragonSkinPigment(completed, s * (0.66 + tx), 0.7 + ty, 0.3 - t * 0.2);
+        // 眼睑只比骨面略暗一档（0.9 左右）：眶内阴影落在睑皮上，但它仍然是
+        // 脸的一部分。压得太狠会变成一块深褐补丁，与周围的浅金骨面脱节。
+        skinTone.multiplyScalar(0.88 + 0.1 * t);
         // 上睑外侧偏暗（眉下阴影），下睑略亮
-        skinTone.multiplyScalar(0.9 + 0.1 * Math.sin(angle));
-        const c = new THREE.Color(completed ? '#12342a' : '#2a1608');
+        skinTone.multiplyScalar(0.94 + 0.06 * Math.sin(angle));
+        // 上褶沟里压一档深色（阴影落在褶线上，不是画上去的一条线）
+        skinTone.multiplyScalar(1 - 0.26 * THREE.MathUtils.smoothstep(Math.sin(angle), -0.1, 0.5)
+          * Math.exp(-Math.pow((t - 0.3) / 0.09, 2)));
+        // 外缘（眶缘）再压暗：眼睑与颅骨之间有一圈过渡而不是一块亮肉
+        skinTone.multiplyScalar(1 - 0.3 * THREE.MathUtils.smoothstep(t, 0.7, 1.0));
+        const c = new THREE.Color(completed ? '#0d241c' : '#160b02');
         c.lerp(skinTone, edge);
         return c;
       },
@@ -871,12 +1088,8 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     tearDuct.rotation.y = -s * 0.5;
     tearDuct.scale.set(0.005, 0.004, 0.003);
 
-    // 眶环：眼睑外缘与面骨之间一小圈皮肉过渡（不做粗环，避免护目镜）。
-    const socketRing = new THREE.Mesh(new THREE.TorusGeometry(0.205, 0.007, 8, 40), skin);
-    socketRing.name = 'orbital-ring';
-    socketRing.position.set(0, -0.005, -0.02);
-    socketRing.scale.set(1.0, 0.78, 0.36);
-    eye.add(socketRing);
+    // 眶环彻底删掉：眼睑外沿现在直接铺到眶缘、埋进颅骨（spread 收到 0.72），
+    // 再套一圈圆环就是"护目镜"——之前正面看眼睛外面那圈橙色宽带正是它。
     // 泪骨突：眼眶下缘一块外凸的骨片，眼球下方"被骨头托住"
     const tearBone = ellipsoid('tear-bone', [0, -0.23, -0.005], [0.11, 0.026, 0.03], skin, eye);
     tearBone.rotation.z = s * 0.18;
@@ -900,7 +1113,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
       const theta = Math.PI * (0.22 + u * 0.56);
       const p = eyeAperturePoint(theta, 1.16, EYE_APERTURE, EYE_SKEW);
       // 睫毛贴着睑面朝外上方倒伏，而不是从睑缘竖直向外长成一道"栅栏"。
-      const len = 0.014 + 0.006 * Math.sin(Math.PI * u);
+      const len = 0.010 + 0.004 * Math.sin(Math.PI * u);
       strand('upper-lash', [
         [p.x, p.y, p.z],
         [p.x + 0.0015, p.y + len * 0.5, p.z - len * 0.2],
@@ -917,14 +1130,6 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
         [p.x + 0.001, p.y - 0.01, p.z - 0.002],
         [p.x + 0.003, p.y - 0.019, p.z - 0.004],
       ], 0.0012, eyelash, eye, 8, 4);
-    }
-    // 眉骨：从眼眶内上方向后上走的一条粗壮骨脊。
-    // 起点收进眼眶环内侧，末端交给眉梢短毛——两头都埋进结构，不再悬空。
-    // 眉骨：细一档、更贴骨。旧版是一根粗橙管横在脸上，正面看像"贴了两根眉毛道具"；
-    // 现在根部收进眼眶、中段压薄、末端交给眉梢短毛，读成一道骨脊。
-    strand('brow-bone', [[s * 0.29, 0.79, 0.82], [s * 0.58, 0.97, 0.8], [s * 0.86, 1.0, 0.48], [s * 1.0, 1.2, 0.04], [s * 0.99, 1.27, -0.12]], 0.046, accent);
-    for (let j = 0; j < 4; j++) {
-      strand('brow-crease', [[s * (0.3 + j * 0.11), 1.04 + j * 0.025, 0.78 - j * 0.06], [s * (0.4 + j * 0.12), 1.21, 0.66 - j * 0.08], [s * (0.48 + j * 0.12), 1.35, 0.39 - j * 0.05]], 0.011, crease);
     }
     // 鼻孔：**斜缝**而不是圆洞。两个圆洞是猪、圆洞正面看还像鼻环；
     // 龙的鼻孔是向斜上方开的窄缝，外侧有翻起的鼻翼边。
@@ -961,7 +1166,9 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   head.add(pores);
 
   // Jaw is a separate volumetric sculpture, hinged at the skull, with a deep mouth.
-  ellipsoid('mouth-cavity', [0, -0.43, 0.85], [0.53, 0.27, 0.96], oral);
+  // 口腔不能是一颗 0.53×0.27×0.96 的实心黑色球：它的上半截会从唇缘之间
+  // 鼓出来，近景里就是一张塞满墨汁的嘴。现在压扁并后收，只作为齿列之间的暗底。
+  ellipsoid('mouth-cavity', [0, -0.44, 0.72], [0.42, 0.16, 0.78], oral);
   const jaw = new THREE.Group();
   jaw.name = 'breathing-jaw';
   jaw.position.set(0, -0.45, 0);
@@ -969,23 +1176,50 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   // 采样盒向后收一点、向下拉一点：下颌前端要够到 z≈1.95（吻端下方）
   sculpt(jawField, [-0.8, -0.62, -0.35], [0.8, 0.5, 1.98], 52, 'lower-jaw', jaw);
   // 下巴尖：一个向下前探的骨节，把"肉球"收成"尖"
-  ellipsoid('chin-beak', [0, -0.34, 1.92], [0.19, 0.075, 0.1], skin, jaw);
-  ellipsoid('tongue', [0, -0.01, 1.03], [0.33, 0.09, 0.7], tongueMat, jaw);
+  ellipsoid('chin-beak', [0, -0.33, 1.9], [0.15, 0.055, 0.08], skin, jaw);
+  // 舌头：旧版 0.33×0.09×0.7 的粉色椭球几乎堵满口裂，正面看是一块粉肉。
+  // 现在缩小、后移、压暗：舌头只在齿列之间露一条，不再是嘴里的主角。
+  ellipsoid('tongue', [0, 0.06, 0.86], [0.2, 0.04, 0.46], tongueMat, jaw);
   // 下颌底面的阴影带：不靠灯光，直接一块深色几何把它压下去，
   // 否则下颌在强主光下是一块发白的"肉垫"，读作猪嘴。
+  // 但它不能是一颗鼓出来的深色胶囊：旧版 0.4×0.075×0.86 的球体
+  // 在下巴下方鼓成一条完整的圆筒（近景里就是一根木头色的横杠）。
+  // 现在压到 0.34×0.05×0.72，并整体后移进下颌，只露出贴骨的一层暗面。
   const jawShade = new THREE.Mesh(
     new THREE.SphereGeometry(1, 20, 12),
-    new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.85, metalness: 0 })
+    new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.92, metalness: 0 })
   );
   jawShade.name = 'jaw-under-shadow';
-  jawShade.position.set(0, -0.34, 1.05);
-  jawShade.scale.set(0.4, 0.075, 0.86);
+  jawShade.position.set(0, -0.3, 1.02);
+  jawShade.scale.set(0.34, 0.045, 0.72);
   jaw.add(jawShade);
   strand('tongue-groove', [[0, 0.08, 0.5], [0, 0.08, 1.1], [0, 0.055, 1.62]], 0.009, gum, jaw);
+  // 上唇：旧版是一条 0.06 粗、横贯吻端的等截面圆管，正面看就是一根
+  // "木头色的横杠"压在嘴上面。龙的唇缘不是管，而是**贴在吻部折线上的一道薄边**：
+  // 沿吻端（z≈1.99）绕颊侧向后收，半径收到 0.028，并从唇口内侧起笔，
+  // 上缘埋进吻部皮肤，只露出下缘的一道唇线。
   for (const s of [-1, 1]) {
-    strand('upper-gum', [[s * 0.36, -0.19, 1.83], [s * 0.48, -0.25, 1.35], [s * 0.48, -0.25, 0.65], [s * 0.48, -0.17, 0.18]], 0.065, gum);
-    strand('upper-lip', [[0, -0.16, 1.99], [s * 0.47, -0.18, 1.79], [s * 0.58, -0.19, 1.02], [s * 0.66, -0.08, 0.29]], 0.06, accent);
-    strand('lower-gum', [[s * 0.26, -0.06, 1.8], [s * 0.4, 0.0, 1.2], [s * 0.44, 0.06, 0.3]], 0.05, gum, jaw);
+    // 上唇：旧版是一条 0.06 粗、横贯吻端的等截面圆管，正面看就是一根
+    // "木头色的横杠"压在嘴上面。龙的唇缘不是管，而是**贴在吻部折线上的一道薄边**：
+    // 沿吻端（z≈1.99）绕颊侧向后收，半径收到 0.02，从唇口内侧起笔，
+    // 上缘埋进吻部皮肤，只露出下缘的一道唇线。
+    // 上牙龈：藏在唇缘内侧的黏膜带（不露在唇外），只负责齿列背后的暗底。
+    strand('upper-gum', [[s * 0.3, -0.2, 1.82], [s * 0.43, -0.24, 1.4], [s * 0.45, -0.22, 0.7], [s * 0.44, -0.16, 0.2]], 0.045, gum, head, 40, 10);
+    const lipPts: Point[] = [
+      [s * 0.02, -0.19, 1.985], [s * 0.24, -0.215, 1.93], [s * 0.4, -0.235, 1.82],
+      [s * 0.5, -0.245, 1.62], [s * 0.55, -0.245, 1.4], [s * 0.56, -0.23, 1.1],
+    ];
+    const lip = strand('upper-lip', lipPts, 0.02, accent, head, 40, 8);
+    // 唇缘压暗：唇线是嘴的暗边，不是一条亮塑料
+    const lipColor = new THREE.Color(palette.flank).multiplyScalar(0.78);
+    paintTubeGradient(lip.geometry, 40, 10, lipColor, lipColor, lipColor.clone().multiplyScalar(1.08), 0.1);
+    // 下唇：沿下颌上缘的一道窄边，与上唇在嘴角处相接
+    const lowerLip = strand('lower-lip', [
+      [s * 0.04, -0.08, 1.76], [s * 0.3, -0.085, 1.68], [s * 0.42, -0.09, 1.4], [s * 0.45, -0.09, 1.05],
+    ], 0.02, accent, jaw, 40, 8);
+    paintTubeGradient(lowerLip.geometry, 40, 10, lipColor, lipColor, lipColor.clone().multiplyScalar(1.06), 0.1);
+    // 下牙龈：藏在下颌内侧的黏膜带
+    strand('lower-gum', [[s * 0.26, -0.05, 1.78], [s * 0.38, 0.0, 1.25], [s * 0.42, 0.05, 0.4]], 0.04, gum, jaw, 40, 10);
     for (let i = 0; i < 9; i++) {
       const z = 1.71 - i * 0.17;
       const x = s * (0.38 + Math.sin(i / 8 * Math.PI) * 0.08);
@@ -1012,7 +1246,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     }
     if (!hit) return;
     // Leave mobile lips, nose and orbital skin exposed. No scales over the eyes.
-    if ((Math.abs(p.x) > 0.43 && Math.abs(p.x) < 0.93 && Math.abs(p.y - 0.65) < 0.28 && p.z > 0.4) || (p.z > 1.58) || p.y < -0.15) return;
+    // 眼眶避让区要跟着眼球走：旧版判据是 y≈0.65 且 z>0.4，而眼球中心现在在
+    // (0.66, 0.7, 0.18)、睑皮覆盖到 z≈0.6——旧判据既漏掉眼眶下缘，
+    // 又把鳞片放进眼眶里，近景里几片鳞直接盖在虹膜上。
+    if ((Math.abs(p.x) > 0.4 && Math.abs(p.x) < 0.95 && Math.abs(p.y - 0.69) < 0.32 && p.z > 0.1) || (p.z > 1.58) || p.y < -0.15) return;
     const normal = fieldNormal(dragonSkullField, p);
     dummy.position.copy(p).addScaledVector(normal, 0.003);
     dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
@@ -1276,11 +1513,11 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     // 眉梢短毛：把眉骨管端收进一撮火焰眉，正面看不到"悬空的管口"
     for (let j = 0; j < 3; j++) {
       const tuft = strand('brow-tuft', [
-        [s * (0.98 + j * 0.04), 1.22 + j * 0.02, 0.1 - j * 0.03],
-        [s * (1.1 + j * 0.05), 1.36 + j * 0.04, -0.1 - j * 0.05],
-        [s * (1.12 + j * 0.08), 1.52 + j * 0.03, -0.3 - j * 0.08],
-        [s * (1.06 + j * 0.1), 1.66 + j * 0.01, -0.48 - j * 0.1],
-      ], 0.028 - j * 0.006, maneLight, head, 24, 6);
+        [s * (1.02 + j * 0.03), 1.0 + j * 0.02, 0.06 - j * 0.03],
+        [s * (1.12 + j * 0.04), 1.13 + j * 0.03, -0.11 - j * 0.04],
+        [s * (1.14 + j * 0.06), 1.27 + j * 0.02, -0.29 - j * 0.06],
+        [s * (1.08 + j * 0.08), 1.39 + j * 0.01, -0.45 - j * 0.08],
+      ], 0.020 - j * 0.004, maneLight, head, 24, 6);
       paintTubeGradient(tuft.geometry, 24, 6, new THREE.Color(palette.crest), new THREE.Color(palette.crestLight), new THREE.Color(palette.crestTip));
     }
   }

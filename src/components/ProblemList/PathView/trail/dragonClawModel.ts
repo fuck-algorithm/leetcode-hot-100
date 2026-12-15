@@ -27,30 +27,32 @@ export function createDragonLimb(completed: boolean) {
   const palette = dragonPalette(completed);
   const root = new THREE.Group();
   root.name = 'anatomical-3d-claw';
-  const skin = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.56, metalness: 0.12 });
+  // 四肢与头部同样是哑光鳞甲：粗糙度抬到与整龙身体一致，金属/环境反射压低。
+  // 旧版 0.56/0.12 的皮肤在暖色环境贴图下整条腿是一层湿亮的塑料。
+  const skin = new THREE.MeshStandardMaterial({ color: palette.skin, roughness: 0.78, metalness: 0.05, envMapIntensity: 0.3 });
   // 四肢皮肤走顶点色（下侧深、关节压暗），需要白色底 + vertexColors
   const skinTint = skin.clone();
   skinTint.color.set('#ffffff');
   skinTint.vertexColors = true;
-  const scute = new THREE.MeshStandardMaterial({ color: palette.scales, roughness: 0.47, metalness: 0.17, side: THREE.DoubleSide });
+  const scute = new THREE.MeshStandardMaterial({ color: palette.scales, roughness: 0.7, metalness: 0.1, side: THREE.DoubleSide, envMapIntensity: 0.34 });
   scute.color.lerp(new THREE.Color(palette.skin), 0.3);
   const scuteScale = scute.clone();
   scuteScale.color.set('#ffffff');
   scuteScale.vertexColors = true;
-  scuteScale.roughness = 0.4;
-  scuteScale.metalness = 0.26;
-  scuteScale.envMapIntensity = 0.9;
+  scuteScale.roughness = 0.7;
+  scuteScale.metalness = 0.1;
+  scuteScale.envMapIntensity = 0.34;
   // 鳞片色相与身体同一条连续色带，不做逐片花斑。
-  const cuff = new THREE.MeshStandardMaterial({ color: palette.flank, roughness: 0.55, metalness: 0.1 });
+  const cuff = new THREE.MeshStandardMaterial({ color: palette.flank, roughness: 0.74, metalness: 0.05, envMapIntensity: 0.3 });
   // 肉垫不能是纯黑：黑色椭圆贴在金黄趾节上会读成"洞"。
   // 用比皮肤深一档的暖褐，只做"压暗"，不做"镂空"。
   const padMat = new THREE.MeshStandardMaterial({ color: new THREE.Color(palette.dark).lerp(new THREE.Color(palette.flank), 0.45), roughness: 0.78, metalness: 0.04 });
-  const horn = new THREE.MeshStandardMaterial({ color: palette.talon, roughness: 0.3, metalness: 0.1 });
+  const horn = new THREE.MeshStandardMaterial({ color: palette.talon, roughness: 0.62, metalness: 0.04, envMapIntensity: 0.24 });
   // 爪尖走顶点色渐变，材质底色必须为白，否则基色会和顶点色相乘、
   // 把"青铜根 → 象牙梢"整根压成黑钉。
   horn.color.set('#ffffff');
   horn.vertexColors = true;
-  const tipMat = new THREE.MeshStandardMaterial({ color: palette.talonTip, roughness: 0.32, metalness: 0.06 });
+  const tipMat = new THREE.MeshStandardMaterial({ color: palette.talonTip, roughness: 0.66, metalness: 0.03, envMapIntensity: 0.22 });
   const crease = new THREE.MeshStandardMaterial({ color: '#794717', roughness: 0.9 });
   const sphere = new THREE.SphereGeometry(1, 18, 12);
   const part = (name: string, pos: Point, scale: Point, mat: THREE.Material, parent: THREE.Object3D = root) => {

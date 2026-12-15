@@ -15,22 +15,24 @@ import * as THREE from 'three';
  */
 export const dragonPalette = (completed: boolean) => ({
   // ---- 皮肤：由深到浅四级 ----
-  skin: completed ? '#2d7a48' : '#a95f0d',
-  skinLight: completed ? '#79c07a' : '#e8a83c',
-  skinDeep: completed ? '#123f36' : '#633508',
-  skinMuzzle: completed ? '#8fcf8a' : '#d9983a',
-  skinThroat: completed ? '#cfe0a0' : '#e0b062',
+  // 明度整体收一档、少一点荧光黄：原来的 #e8a83c/#d9983a 在强主光下会
+  // 直接亮成奶油色（"油炸"感），这里换深一阶的赭金/琥珀，受光后才进亮部。
+  skin: completed ? '#2d7a48' : '#9a560c',
+  skinLight: completed ? '#79c07a' : '#d99a33',
+  skinDeep: completed ? '#123f36' : '#542c06',
+  skinMuzzle: completed ? '#8fcf8a' : '#c98a31',
+  skinThroat: completed ? '#cfe0a0' : '#d2a054',
   // ---- 鳞片：高饱和金 + 更亮的受光色阶 ----
-  scales: completed ? '#3aa15a' : '#e0950e',
-  scalesLight: completed ? '#8edb8f' : '#ffcf55',
-  scaleEdge: completed ? '#1c5537' : '#74440e',
-  highlight: completed ? '#a8e88a' : '#ffd87a',
-  belly: completed ? '#9cbd6a' : '#d9a24a',
-  bellyLight: completed ? '#cfe0a0' : '#efcf8d',
-  dark: completed ? '#0f352e' : '#432506',
+  scales: completed ? '#3aa15a' : '#cf860c',
+  scalesLight: completed ? '#8edb8f' : '#f0b23c',
+  scaleEdge: completed ? '#1c5537' : '#6a3c0a',
+  highlight: completed ? '#a8e88a' : '#e8b552',
+  belly: completed ? '#9cbd6a' : '#c8903c',
+  bellyLight: completed ? '#cfe0a0' : '#e0bd7c',
+  dark: completed ? '#0f352e' : '#3a2105',
   // 侧腹：只压暗/偏红一档，不换色相
-  flank: completed ? '#1d6a5e' : '#9a5a12',
-  flankLight: completed ? '#4aa98c' : '#c88f3a',
+  flank: completed ? '#1d6a5e' : '#8a4e0e',
+  flankLight: completed ? '#4aa98c' : '#b47c2d',
   // ---- 鬃毛：深朱红 → 橙红发梢 ----
   mane: completed ? '#174f48' : '#8d1f22',
   maneLight: completed ? '#3f8a63' : '#c94a28',
@@ -94,18 +96,30 @@ export function dragonSkinPigment(completed: boolean, x: number, y: number, z: n
   // 细碎斑驳：两层正弦错频，给皮肤一点天然色差（很轻，避免花斑）
   const mottle = Math.sin(x * 5.3 + Math.sin(z * 4.1)) * Math.sin(y * 7.9 + z * 3.3);
   c.offsetHSL(mottle * 0.006, mottle * 0.03, mottle * 0.028);
-  // 眼窝周围：赤铜色晕染 + 深色眶缘，让眼睛"嵌"进去
+  // 眼窝周围：赤铜色晕染 + 深色眶缘，让眼睛"嵌"进去。
+  // 中心必须落在眼窝开口（z≈0.42）而不是眼球球心后面（z≈0.66），
+  // 否则暗环画在脸上、眼睛反而浮在亮面里。
+  // 暗环不能太宽太深：一圈宽黑晕在大眼近景里读成"熊猫眼"，
+  // 只保留眼窝最深处的一小圈，外侧交给眼睑自身的阴影。
   for (const s of [-1, 1]) {
-    const eye = Math.hypot(x - s * 0.65, y - 0.65, z - 0.66);
-    const ring = smooth(eye, 0.48, 0.24);
-    if (ring > 0) c.lerp(new THREE.Color(p.flank), ring * 0.42);
-    const socket = smooth(eye, 0.3, 0.14);
-    if (socket > 0) c.lerp(new THREE.Color(p.dark), socket * 0.5);
+    const eye = Math.hypot(x - s * 0.66, y - 0.66, z - 0.42);
+    const ring = smooth(eye, 0.42, 0.22);
+    if (ring > 0) c.lerp(new THREE.Color(p.flank), ring * 0.3);
+    const socket = smooth(eye, 0.26, 0.1);
+    if (socket > 0) c.lerp(new THREE.Color(p.dark), socket * 0.4);
     // 鼻孔沿：一点暗红
     const nose = Math.hypot(x - s * 0.34, y - 0.19, z - 1.86);
     const noseRing = smooth(nose, 0.2, 0.06);
     if (noseRing > 0) c.lerp(new THREE.Color(p.mane), noseRing * 0.3);
+    // 颊窝：眼下方、颧骨后侧一块凹面，压暗后颊部不再是鼓胀的肉球
+    const cheek = Math.hypot(x - s * 0.86, y - 0.08, z * 0.55 - 0.32);
+    const hollow = smooth(cheek, 0.34, 0.1);
+    if (hollow > 0) c.lerp(new THREE.Color(p.skinDeep), hollow * 0.34);
   }
+  // 颌底/喉前的结构性阴影：没有实时阴影时靠顶点色把下颌压进脖子，
+  // 否则整张脸被主光摊平成一枚发亮的"面饼"。
+  const underJaw = smooth(y, -0.12, -0.42) * smooth(z, 1.5, 0.7);
+  if (underJaw > 0) c.lerp(new THREE.Color(p.skinDeep), underJaw * 0.3);
   return c;
 }
 

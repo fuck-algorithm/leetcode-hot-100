@@ -427,14 +427,12 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       count
     );
     // 顶点色按长度三段着色（与龙头鬃毛同一套朱红梯度）。
-    {
-      // 与龙头鬃毛同一套朱红：根深朱 → 中赤橙 → 梢只在最前端转亮金。
-      // 若中段就转金，整根鬃会读成"橙色尖刺"而不是火焰。
-      paintFlameBlade(maneGeo.geometry, bladeSegments, bladeSides,
-        new THREE.Color(palette.crest),
-        new THREE.Color(palette.crestLight),
-        new THREE.Color(palette.crestTip), 0.7);
-    }
+    // 与龙头鬃毛同一套朱红：根深朱 → 中赤橙 → 梢只在最前端转亮金。
+    // 若中段就转金，整根鬃会读成"橙色尖刺"而不是火焰。
+    paintFlameBlade(maneGeo.geometry, bladeSegments, bladeSides,
+      new THREE.Color(palette.crest),
+      new THREE.Color(palette.crestLight),
+      new THREE.Color(palette.crestTip), 0.7);
     maneMesh.name = 'dorsal-flame-mane';
     const dummy = new THREE.Object3D();
     const yAxis = new THREE.Vector3();

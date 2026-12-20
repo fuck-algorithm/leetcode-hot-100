@@ -55,6 +55,14 @@ gh workflow run deploy.yml
   `experience-system` 的 `ConfigurationManager.test.ts`，以及 `__tests__/arbitraries.ts`、
   `__tests__/setup.ts` 被 Jest 当作测试文件）。以部署工作流里的龙相关
   `testPathPattern` 结果为准，不要为此阻塞部署。
+- **CI 模式（`CI=true`）下 CRA 把 eslint 警告当错误**：本机 `npm run build` 能过、
+  CI 却失败时，先跑 `CI=true npm run build` 复现，常见原因是删代码后留下的
+  `@typescript-eslint/no-unused-vars`（例如改走顶点色后不再使用的材质变量）。
+- **代理**：`git push` 走 git config 的 `http.proxy=127.0.0.1:11081`，但 `gh` 和
+  puppeteer 不读 git config，需要显式
+  `HTTPS_PROXY=http://127.0.0.1:11081 HTTP_PROXY=http://127.0.0.1:11081`，
+  否则 `gh run list` 报 EOF、线上验收报 `ERR_CONNECTION_CLOSED`。
+  7890（Clash mixed-port）的节点常年不可用时，11081 通常仍可用。
 
 ## 龙模型文件与审阅工具
 
@@ -68,8 +76,16 @@ gh workflow run deploy.yml
   - `node scripts/review-dragon-legs.cjs` — 四肢/爪子转台
   - `node scripts/review-dragon-body.cjs` — 生产正交相机下的整条龙身
   - `node scripts/review-dragon-views.cjs` — dev server（3000 端口）页面滚动截图（`/tmp/new-*.png`）
+  - `node scripts/review-dragon-mouth.cjs` — 嘴/下颌近景（口缝、下唇、獠牙）
+  - `node scripts/review-scene-3d.cjs` — 场景 3D 化样张（3D 节点 + 可选地形层）
 - 改完先看离线转台图，再跑 `scripts/verify-dragon-head.cjs` 做像素级验收（鳞片数、饱和色占比、
   暖色/红色/玉色阈值，桌面与移动端）。
+- **场景 3D 化的结论（2026-12-20 已用样张验证）**：龙本体、地面/氛围适合 3D；
+  路径节点与文字应保留 DOM——节点带 `role="button"`、aria-label、hover/focus 详情、
+  点击路由与键盘可达性，且实心 3D 平台会压在脊线上遮住龙身。地形层由
+  `createWholeDragonModel(..., { terrain: true })` 打开，**默认关闭**，
+  开启属于产品决定，不要静默上线。
+- 本轮完整记录见 `docs/dragon-model-report.html`（单文件、图片内嵌，可离线打开）。
 
 ## 测试方式
 

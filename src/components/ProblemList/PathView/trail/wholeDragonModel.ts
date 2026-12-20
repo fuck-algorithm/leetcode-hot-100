@@ -4,6 +4,7 @@ import { dragonPalette, dragonBodyScalePigment } from './dragonPalette';
 import { samplePathPoints } from './spine';
 import { createDragonLimb, animateDragonClaw } from './dragonClawModel';
 import { bodyDisplacement, installBodyMotion } from './dragonMotion';
+import { createDragonTerrain } from './dragonTerrain';
 export { createDragonLimb } from './dragonClawModel';
 
 export interface WholeDragonLayout {
@@ -130,7 +131,16 @@ export function sweptDragonBody(
   return geometry;
 }
 
-export function createWholeDragonModel(layout: WholeDragonLayout, completed: boolean) {
+export interface WholeDragonOptions {
+  /**
+   * 实验开关：在龙身下方加一层 3D 地形（石道/岩块/芦苇）。
+   * 默认关闭——它是一整片新的场景层，会明显改变页面观感，
+   * 必须先出样张确认，不能悄悄上线。见 scripts/review-scene-3d.cjs。
+   */
+  terrain?: boolean;
+}
+
+export function createWholeDragonModel(layout: WholeDragonLayout, completed: boolean, options: WholeDragonOptions = {}) {
   const root = new THREE.Group();
   root.name = 'whole-volumetric-dragon';
   const palette = dragonPalette(completed);
@@ -309,6 +319,13 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   belly.color.set('#ffffff');
   scales.receiveShadow = true;
   root.add(scales, plates);
+  // 龙身下方的一层 3D 地形（石道 + 岩块 + 芦苇），把龙"放进一个场景"而不是
+  // 悬在空白画布上。它是纯装饰层：不接收指针、不参与命中测试、不随身体游动
+  // （userData.noMotion 在下面的运动着色器遍历里被跳过）。
+  // 放在 z ≈ -r 处，从龙身两侧露出一圈，读成"龙贴着一条荒原石道游过"。
+  if (options.terrain) {
+    root.add(createDragonTerrain(curve, radiusAt, length, { width: layout.width, completed }));
+  }
   /**
    * 背脊鬃：沿龙身背缘（**模型 +Y = 屏幕上方**）排列的一排火焰状鬃。
    *
@@ -699,6 +716,10 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
   const motionMaterials = new Set<THREE.MeshStandardMaterial>();
   root.traverse(obj => {
     if (headObjects.has(obj) || !(obj instanceof THREE.Mesh)) return;
+    // 地形是静态背景：不参与游动变形，否则石道会跟着身体一起扭。
+    let owner: THREE.Object3D | null = obj;
+    while (owner && !owner.userData.noMotion) owner = owner.parent;
+    if (owner) { obj.frustumCulled = false; return; }
     const materials = Array.isArray(obj.material) ? obj.material : [obj.material];
     materials.forEach(mat => { if (mat instanceof THREE.MeshStandardMaterial) motionMaterials.add(mat); });
     obj.frustumCulled = false; // Rest bounds do not include the 5px swimming envelope.

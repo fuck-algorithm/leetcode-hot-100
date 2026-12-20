@@ -21,7 +21,7 @@ const model = createWholeDragonModel({
   width,
   paths: ['M 330 90 C 470 210 190 340 330 470', 'M 330 470 C 500 600 210 700 340 760'],
   head: HEAD,
-}, false);
+}, false, { terrain: true });
 
 /** A "path node" rebuilt as real geometry: stone disc + progress ring + a floating label plane. */
 function buildNode(label, progress, x, y, radius) {

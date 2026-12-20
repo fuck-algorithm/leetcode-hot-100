@@ -230,13 +230,15 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       const xAxis = new THREE.Vector3().crossVectors(tangent, normal).normalize();
       const yAxis = new THREE.Vector3().crossVectors(normal, xAxis).normalize();
       dummy.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(xAxis, yAxis, normal));
-      // 一枚鳞：横宽 ≈ 1.05 个列距（只搭一道边），纵长 ≈ 1.4 个排距。
-      // X 缩放 = 0.22r：几何横向半宽 0.8，放大后整片约 5.5px，
-      // 正好盖住 r≈16 处 5.5px 的列距——相邻只压一道缝，不会并成横档。
-      // Y 缩放 8.4/2 ≈ 4.2（几何纵向半宽 1.0）：整片 8.4px，压过 6px 排距 2.4px。
-      // Z 是浮雕高度：几何圆顶只有 0.11 单位，Z=3.0 算出 ≈0.33px 起伏；
-      // 上一版 5.2 会让每片都翻成玻璃珠，在近景里读成"玉米粒"。
-      dummy.scale.set(Math.max(0.18, r * 0.22), 4.2, 3.0);
+      // 一枚鳞：横宽 ≈ 1.15 个列距（搭一道边），纵长 ≈ 1.4 个排距。
+      // X 缩放 = 0.26r（几何横向半宽 0.8）：整片约 0.42r 宽，
+      // 略大于列距，鳞与鳞才真正搭上，近景读得出"叠瓦"而不是一片麻点。
+      // Y 缩放 4.2：整片 8.4px，压过 6px 排距 2.4px。
+      // Z 是浮雕高度：几何圆顶 0.11 单位。生产相机是 1:1 正交，
+      // Z=3.8 只有 0.42px 起伏——整根身子在页面上读成一块磨砂金带。
+      // 抬到 8.0（≈0.88px）才在 4px 宽的鳞面上立起可见的凸起；
+      // 近景再大也仍是圆顶而不是玻璃珠，不会串成"玉米粒"。
+      dummy.scale.set(Math.max(0.2, r * 0.26), 4.2, 8.0);
       dummy.updateMatrix();
       scales.setMatrixAt(i * perRow + j, dummy.matrix);
       // 色带位置用鳞片所在截面的 toward（a=π/2 为腹面，a=-π/2 为背脊）
@@ -418,7 +420,10 @@ export function createWholeDragonModel(layout: WholeDragonLayout, completed: boo
       [0, 0, 0], [0.35, 4.0, 0.3], [0.5, 8.5, 0.55], [-1.4, 13.5, 0.35], [-3.6, 19, -0.2],
     ];
     const bladeSegments = 20, bladeSides = 8;
-    const maneGeo = flameBlade(tonguePoints, 2.9, bladeSegments, bladeSides);
+    // 叶片宽度从 2.9 提到 4.2：页面缩放后单片的屏幕宽度约 4px，
+    // 相邻叶片又错开半步，于是整排鬃并成一条有厚度的火焰带；
+    // 2.9 时每片是一根细刺，近景看就是"脊线上挂了一排红钉子"。
+    const maneGeo = flameBlade(tonguePoints, 4.2, bladeSegments, bladeSides);
     const maneMesh = new THREE.InstancedMesh(
       maneGeo.geometry,
       // DoubleSide：部分实例用 scale.x = -1 镜像叶片方向，负行列式会翻转绕序，

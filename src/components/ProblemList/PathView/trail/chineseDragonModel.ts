@@ -773,7 +773,7 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   const tooth = material(palette.tooth, 0.5, 0.02);
   const accent = material(palette.flank, 0.7, 0.04);
   const jade = material(palette.jade, 0.66, 0.03);
-  const oral = material(palette.oral, 0.92, 0);
+  // 口腔/口缝不再用实体材质（暗色直接写进颅骨顶点色），palette.oral 仍作色值使用。
   // 鼻孔内壁是湿润黏膜，不是两个黑洞；但要足够暗，否则在金色吻部上像第二对眼睛
   const mucosa = material(palette.mucosa, 0.55, 0);
   const nostrilDepth = new THREE.MeshStandardMaterial({

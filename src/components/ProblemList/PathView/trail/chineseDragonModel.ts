@@ -585,7 +585,9 @@ export function eyelidPatchGeometry(options: EyelidOptions) {
     const fold = crease * upperWeight * Math.exp(-Math.pow((t - creaseAt) / 0.1, 2));
     // 眼睑细褶：几条沿眼裂方向的软波，睑面因此有皮肤质感
     const wrinkle = ripple * Math.sin(angle * 9 + t * 4.2) * Math.pow(t, 1.4) * (1 - THREE.MathUtils.smoothstep(t, 0.7, 1));
-    return 0.0018 + roll + puff * puffCurve * settle - fold + wrinkle;
+    // 基础抬升 0.0055：睑皮必须始终在巩膜前面（旧版 0.0018 在掠射角下
+    // 会被穹顶穿透，近景里睑缘出现一条锯齿状的接缝）。
+    return 0.0055 + roll + puff * puffCurve * settle - fold + wrinkle;
   };
   for (let ring = 0; ring <= rings; ring++) {
     const t = ring / rings;
@@ -595,8 +597,9 @@ export function eyelidPatchGeometry(options: EyelidOptions) {
       const p = eyeSurfacePoint(u, v, axes);
       const n = eyeSurfaceNormal(p, axes);
       p.addScaledVector(n, liftAt(t, angle));
-      // 外沿略微向眶后收，别亮亮地浮在眼窝里
-      p.z -= 0.03 * THREE.MathUtils.smoothstep(t, 0.6, 1);
+      // 外沿只轻微向眶后收（0.012）：旧版收到 0.03 会把睑皮外圈推到
+      // 巩膜穹顶**后面**，于是穹顶从睑皮外侧鼓出来一圈亮边。
+      p.z -= 0.012 * THREE.MathUtils.smoothstep(t, 0.6, 1);
       positions.push(p.x, p.y, p.z);
       if (pigmentation) {
         const c = pigmentation(t, angle);
@@ -1066,14 +1069,17 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     // 一块比眼球略大的深色球面垫在眼球**后面**，把洞壁与外层皮肤隔开，
     // 眶缘因此有一圈自然的暗内衬（也挡住背后那层被挖穿的骨面）。
     const socketLiner = mesh(
-      eyeDomeGeometry({ radius: 0.95, segments: 64, rings: 20, ellipse: [1.0, 0.95], axes: [0.3, 0.26, 0.24] }),
+      // 内衬只比眼球略大一点点、并且更深地藏到眼球后面：
+      // 旧版 0.95×(0.3,0.26,0.24) 的尺寸让它在眼睑上方露出一圈深色月牙，
+      // 近景就是眼睛上面那道"画上去"的黑弧。收到刚刚包住眼球即可。
+      eyeDomeGeometry({ radius: 0.86, segments: 64, rings: 20, ellipse: [1.0, 0.95], axes: [0.272, 0.216, 0.2] }),
       new THREE.MeshStandardMaterial({
         color: new THREE.Color(completed ? '#0d1f18' : '#2a1505'),
         roughness: 0.95, metalness: 0,
       }),
       'orbital-liner', eye,
     );
-    socketLiner.position.z = -0.1;
+    socketLiner.position.z = -0.16;
     socketLiner.castShadow = false;
     socketLiner.renderOrder = 0;
 
@@ -1083,7 +1089,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     // 从侧面看是一颗挂在脸上的球。穹顶是折中：正面盖满眼裂、
     // 四周收在睑皮底下，任何角度都看不到它的边界。
     const scleraGeo = eyeDomeGeometry({
-      radius: 0.74, segments: 72, rings: 30, ellipse: [1.0, 0.95], axes: EYE_AXES,
+      // 半径必须**收在眼裂以内**：旧版 0.74 rad 横向与眼裂 0.68 几乎等大，
+      // 穹顶的硬边就从上下睑之间露出来（近景里眼睛两侧各一大片奶白）。
+      // 横向 0.62 留出睑皮重叠，纵向 0.72 的椭圆缩放刚好盖住下眼裂 0.435。
+      radius: 0.62, segments: 72, rings: 30, ellipse: [1.0, 0.72], axes: EYE_AXES,
       pigmentation: (u, v, r, angle) => {
         const pale = new THREE.Color(completed ? '#6d7c4a' : '#8d6a34');
         const deep = new THREE.Color(completed ? '#3a4526' : '#5c4020');
@@ -1182,7 +1191,9 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     // 眼睛周围那些"裂开的皮肤块"。
     const lidGeo = eyelidPatchGeometry({
       aperture: EYE_APERTURE, skew: EYE_SKEW, cant: s * 0.115, upperLid: 0.86,
-      spread: [0.42, 0.46],
+      // 外沿加宽到 0.52/0.56：睑皮要真正盖住巩膜穹顶的边缘并压到眶缘，
+      // 否则穹顶的边界会在睑皮外侧露出一道弧。
+      spread: [0.52, 0.56],
       puff: 0.008, lip: 0.0045, crease: 0.007, creaseAt: 0.34, ripple: 0.0018,
       rings: 34, segments: 144, axes: EYE_AXES,
       pigmentation: (t: number, angle: number) => {
@@ -1238,22 +1249,27 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
 
     // 眶环彻底删掉：眼睑外沿现在直接铺到眶缘、埋进颅骨（spread 收到 0.72），
     // 再套一圈圆环就是"护目镜"——之前正面看眼睛外面那圈橙色宽带正是它。
-    // 泪骨突：眼眶下缘一块外凸的骨片，眼球下方"被骨头托住"
-    const tearBone = ellipsoid('tear-bone', [0, -0.23, -0.005], [0.11, 0.026, 0.03], skin, eye);
+    // 泪骨突：眼眶下缘一块外凸的骨片，眼球下方"被骨头托住"。
+    // 它必须落在**下睑以外**：旧版写在局部 y=-0.23、z≈0，那个位置接近虹膜
+    // 前表面，正交投影下就是一条竖着穿过角膜的亮带（近景里最扎眼的一处）。
+    // 现在下移到 -0.34 并后收 z=-0.06，只在下眼睑下缘露一窄条。
+    const tearBone = ellipsoid('tear-bone', [0, -0.34, -0.06], [0.1, 0.022, 0.028], skin, eye);
     tearBone.rotation.z = s * 0.18;
     // 外眼角向上挑起的"眼尾弧"：一条从外眼角沿上眼缘甩向眉侧的皮肉脊，
     // 这是龙相凶不凶的关键——眼角上扬，眼睛才不是圆眼。
     const tailStart = eyeAperturePoint(0.06, 1.12, EYE_APERTURE, EYE_SKEW);
+    // 眼尾弧只是一小段贴在睑面的窄脊（长度收到旧版的 40%），
+    // 它只在眼角处把眼形挑起，不再甩成一条横贯眉侧的深色长线。
     strand('outer-eye-lift', [
       [tailStart.x, tailStart.y, tailStart.z],
-      [tailStart.x + 0.05, tailStart.y + 0.05, tailStart.z - 0.06],
-      [tailStart.x + 0.06, tailStart.y + 0.12, tailStart.z - 0.16],
-    ], 0.0065, skin, eye);
+      [tailStart.x + 0.02, tailStart.y + 0.02, tailStart.z - 0.025],
+      [tailStart.x + 0.025, tailStart.y + 0.05, tailStart.z - 0.06],
+    ], 0.0055, skin, eye);
     strand('eye-tail-lash', [
-      [tailStart.x + 0.015, tailStart.y + 0.03, tailStart.z - 0.03],
-      [tailStart.x + 0.08, tailStart.y + 0.09, tailStart.z - 0.12],
-      [tailStart.x + 0.14, tailStart.y + 0.07, tailStart.z - 0.22],
-    ], 0.0045, eyelash, eye, 18, 5);
+      [tailStart.x + 0.008, tailStart.y + 0.012, tailStart.z - 0.01],
+      [tailStart.x + 0.038, tailStart.y + 0.04, tailStart.z - 0.05],
+      [tailStart.x + 0.07, tailStart.y + 0.03, tailStart.z - 0.1],
+    ], 0.004, eyelash, eye, 18, 5);
     // 上睑睫毛：从睑缘外侧出发，短促地朝外上方挑——不横跨虹膜，
     // 只是睑缘上一圈细密的毛边（爬行类的睫毛本身就很短）。
     for (let i = 0; i < 9; i++) {
@@ -1479,9 +1495,13 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     hair.receiveShadow = false;
   });
   for (const s of [-1, 1]) {
-    const ear = ellipsoid('ear-cartilage', [s * 0.89, 0.8, -0.37], [0.18, 0.29, 0.12], skin);
+    // 耳廓必须**长在颅骨上**：旧版中心在 x=0.89，而该高度的骨面只到 0.66，
+    // 于是耳朵整只浮在头侧外，加上内耳是一块前凸的玉青椭球，
+    // 近景就读成"贴在脸上的两片绿叶"。现在把耳廓往里埋到 0.76（与骨面重叠），
+    // 内耳缩小、后移进耳廓内部，只露出一圈窄的玉色耳窝。
+    const ear = ellipsoid('ear-cartilage', [s * 0.76, 0.78, -0.34], [0.17, 0.27, 0.13], skin);
     ear.rotation.z = -s * 0.55;
-    const inner = ellipsoid('ear-interior', [s * 0.99, 0.84, -0.24], [0.07, 0.18, 0.03], jade);
+    const inner = ellipsoid('ear-interior', [s * 0.83, 0.8, -0.4], [0.06, 0.15, 0.035], jade);
     inner.rotation.z = -s * 0.55;
     strand('temple-colour-ridge', [[s * 0.88, 0.49, 0.17], [s * 0.94, 0.19, 0.18], [s * 0.84, -0.05, 0.12]], 0.035, accent);
     strand('cheek-fold-highlight', [[s * 0.72, 0.04, 0.54], [s * 0.78, -0.08, 0.44], [s * 0.7, -0.16, 0.36]], 0.013, crease);
@@ -1640,6 +1660,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
         [s * 0.14, -1.0, 1.7 - i * 0.06], [s * 0.12, -1.16, 1.5 - i * 0.05],
       ], 0.011, i * 1.3 + s, jaw, beardTint, 32, 5);
     }
+    // 眼睑上方的第二条深色弧线来自「眼尾弧」：它从外眼角一路甩向眉侧，
+    // 底端贴在眼眶外，整条是一根 skin 材质的细管，在暖光下必然暗于骨面，
+    // 远看就是一道"画上去"的眉。改成从眼角内侧起笔、贴着上睑外侧走，
+    // 并且缩短——它只负责把眼角挑起来，不该横贯到眉骨。
     // 眉梢短毛：把眉骨管端收进一撮火焰眉，正面看不到"悬空的管口"
     for (let j = 0; j < 3; j++) {
       const tuft = strand('brow-tuft', [

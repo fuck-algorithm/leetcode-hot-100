@@ -88,6 +88,18 @@ export const dragonSkullField: SculptField = (x, y, z) => {
   d = smoothUnion(d, e(0, 0.22, 0.62, 0.44, 0.5, 0.8), 0.27);
   d = smoothUnion(d, e(0, -0.02, 1.2, 0.44, 0.28, 0.82), 0.22);
   d = smoothUnion(d, e(0, 0.08, 1.8, 0.38, 0.24, 0.28), 0.16);
+  // 吻部底面（上唇板）：一块向前伸出的宽扁骨板，给下颌一片能贴合的底面。
+  // 没有它，吻部是一颗圆球，下颌只能缩成球底下一道窄缝——正面看就是
+  // "猪鼻子下面一条细嘴"：嘴宽不到吻宽的三分之一。
+  // 加了这块板，上颌底缘从 x=±0.15 扩到 ±0.3，下颌才能做成一张宽嘴，
+  // 并且从口角到吻端有一条连续的唇线。
+  d = smoothUnion(d, e(0, -0.05, 1.64, 0.34, 0.2, 0.46), 0.15);
+  d = smoothUnion(d, e(0, -0.1, 1.9, 0.21, 0.11, 0.16), 0.1);
+  // 吻端正面的一块**宽唇板**：嘴的前端要横着一道宽边，
+  // 否则吻端是一颗圆球，口缝在正面只能缩成球底一小撮暗点，
+  // 从正面完全读不出"嘴"。这块板把吻端下缘拉宽、拉平，
+  // 给口缝一条横贯正面的落脚处。
+  d = smoothUnion(d, e(0, -0.16, 1.97, 0.3, 0.1, 0.17), 0.12);
   for (const side of [-1, 1]) {
     // 面颊：薄颧骨片，不再是一颗圆球
     d = smoothUnion(d, e(side * 0.62, 0.1, 0.26, 0.22, 0.34, 0.42), 0.2);
@@ -100,7 +112,10 @@ export const dragonSkullField: SculptField = (x, y, z) => {
     // 眼窝才有"一圈骨头围着"的深度，而眼球仍落在眶缘之内。
     d = smoothUnion(d, e(side * 0.64, 0.71, 0.1, 0.31, 0.27, 0.33), 0.16);
     // 眉弓交给眶上檐，不再加横向椭球
-    d = smoothUnion(d, e(side * 0.45, -0.1, 1.3, 0.2, 0.2, 0.45), 0.13);
+    // 颊—吻过渡的骨桥：只负责把颧骨连到吻部，不能一直向前伸出。
+    // 旧版 rz=0.45（到 z≈1.75）会在眼睛下面拖出一条横向肉棱，
+    // 到近景就成了"吊在下颌上方的第二道下巴"，嘴线永远读不清。
+    d = smoothUnion(d, e(side * 0.45, -0.06, 1.16, 0.19, 0.19, 0.34), 0.13);
     // 眶上檐：贴着眶缘外侧的窄骨突，只比骨面高一点点，是"眉弓"而不是"肉垫"
     d = smoothUnion(d, e(side * 0.72, 0.9, 0.4, 0.16, 0.05, 0.14), 0.1);
     // 眼窝：在眶突里面挖一只浅碗（洞口 0.25×0.215、挖到 z≈0.42），
@@ -113,24 +128,133 @@ export const dragonSkullField: SculptField = (x, y, z) => {
 };
 
 /**
- * 下颌：必须是**楔形**——从颌角向前收窄，前端是一个尖下巴，不是圆鼓鼓的肉球。
- * 旧版的三个椭球（0.52×0.22 / 0.56×0.25 / 侧颊 0.22×0.38）都太圆，
- * 圆起来就成了"猪下巴"。这一版把前端椭球压扁并前推，同时把中段抬高，
- * 形成从颌角到下巴的斜线——那才是龙下半张脸的骨相。
+ * 口线（mouth line）：上颌的唇缘高度（bottom）与唇缘半宽（halfWidth）。
+ *
+ * 为什么不能直接用"颅骨最低点"当口线：颅骨底面是一颗连续圆球的下半截，
+ * 最低点落在正中线上，而颊部在同一高度会向外鼓到 0.5 以上。用最低点
+ * 当口线、并把下颌塞到它下面，下颌会整块藏进颅骨轮廓里——正面看只剩
+ * 一片光滑的吻部，嘴消失了；用"该高度处的最大半宽"当唇宽，又会把下颌
+ * 做成一只大瓢，一直包到颧骨。
+ *
+ * 所以分别取：
+ *   bottom     = 中线附近（|x| ≤ 0.22）颅骨底缘的最低值，避开颊部；
+ *   halfWidth  = bottom + 0.05 高度上、沿 x 向外的第一个"出骨面"点，
+ *                再按 ±0.06/步 限速平滑掉颊部造成的横向大跳。
+ * 得到的是吻部真正的"唇缘"：口角约 0.2，吻中约 0.19，吻端约 0.15。
  */
-const jawField: SculptField = (x, y, z) => {
-  // 后端（颌角处）：较宽、较厚
-  let d = ellipsoidDistance(x, y, z, 0, -0.23, 0.75, 0.5, 0.2, 0.78);
-  // 中段：略窄、更扁
-  d = smoothUnion(d, ellipsoidDistance(x, y, z, 0, -0.26, 1.3, 0.42, 0.16, 0.4), 0.14);
-  // 前端：窄而平，向前伸出（下巴尖）
-  d = smoothUnion(d, ellipsoidDistance(x, y, z, 0, -0.28, 1.72, 0.3, 0.11, 0.22), 0.1);
-  // 两侧的颌角肌：位置后移、变瘦，不与前部连成一个圆球
-  for (const s of [-1, 1]) {
-    d = smoothUnion(d, ellipsoidDistance(x, y, z, s * 0.48, 0.0, 0.1, 0.19, 0.34, 0.36), 0.16);
+const MOUTH_PROFILE: { z: number; bottom: number; halfWidth: number }[] = (() => {
+  const samples: { z: number; bottom: number; halfWidth: number }[] = [];
+  let lastHalf = 0.2;
+  for (let z = 0.94; z <= 2.0 + 1e-6; z += 0.04) {
+    // 中线附近的底缘：取 x = 0, ±0.12, ±0.22 里的最低点
+    let bottom: number | null = null;
+    for (const ax of [0, 0.12, 0.22]) {
+      // 从下往上扫，第一次进骨面就是该列的底缘
+      for (let y = -0.8; y < 0.4; y += 0.01) {
+        if (dragonSkullField(ax, y, z) < 0) {
+          bottom = bottom === null ? y : Math.min(bottom, y);
+          break;
+        }
+      }
+    }
+    const b = bottom === null ? -0.3 : bottom;
+    // 在唇缘上方 0.05 处，沿 x 向外找第一次出骨面的位置
+    const lipY = b + 0.05;
+    let raw = 0.15;
+    for (let x = 0.02; x < 0.62; x += 0.005) {
+      if (dragonSkullField(x, lipY, z) >= 0) { raw = x; break; }
+    }
+    // 限速：颊部的横向大跳（0.19 → 0.55）不许一步吃进来
+    const halfWidth = Math.max(0.14, Math.min(raw, lastHalf + 0.06));
+    lastHalf = halfWidth;
+    samples.push({ z, bottom: b, halfWidth });
   }
-  return d;
+  return samples;
+})();
+
+/** 线性插值取口线（z 之外夹紧到两端）。 */
+export function mouthProfileAt(z: number) {
+  const s = MOUTH_PROFILE;
+  if (z <= s[0].z) return s[0];
+  if (z >= s[s.length - 1].z) return s[s.length - 1];
+  const i = Math.min(s.length - 2, Math.floor((z - s[0].z) / 0.04));
+  const a = s[i], b = s[i + 1];
+  const t = (z - a.z) / (b.z - a.z);
+  return {
+    z,
+    bottom: a.bottom + (b.bottom - a.bottom) * t,
+    halfWidth: a.halfWidth + (b.halfWidth - a.halfWidth) * t,
+  };
+}
+
+/**
+ * 颅骨底缘等高线：对给定的 (x, z) 找骨面最低点 y。
+ * 口缝要画成**贴着真实底缘的一道等深带**，不能拿中线最低点当基准——
+ * 吻部底面是圆的，离中线越远底缘越高（x=0.2 处比中线高 0.03），
+ * 用中线基准画出来的带会断成一片片深色斑，近景里就是"嘴上一串脏点"。
+ */
+const RIM_X = 0.62, RIM_X_STEP = 0.02, RIM_Z0 = 0.86, RIM_Z1 = 2.06, RIM_Z_STEP = 0.02;
+const RIM_TABLE: number[][] = (() => {
+  const nx = Math.round(RIM_X / RIM_X_STEP), nz = Math.round((RIM_Z1 - RIM_Z0) / RIM_Z_STEP);
+  const table: number[][] = [];
+  for (let ix = 0; ix <= nx; ix++) {
+    const x = ix * RIM_X_STEP;
+    const row: number[] = [];
+    for (let iz = 0; iz <= nz; iz++) {
+      const z = RIM_Z0 + iz * RIM_Z_STEP;
+      let y = -0.6;
+      for (let t = -0.6; t < 0.4; t += 0.004) {
+        if (dragonSkullField(x, t, z) < 0) { y = t; break; }
+      }
+      row.push(y);
+    }
+    table.push(row);
+  }
+  return table;
+})();
+
+/** 骨面底缘 y（x ≥ 0，按 |x| 取样；超出范围夹紧）。 */
+export function skullRimAt(x: number, z: number) {
+  const ax = Math.min(RIM_X, Math.abs(x));
+  const ix = ax / RIM_X_STEP;
+  const i0 = Math.min(RIM_TABLE.length - 2, Math.floor(ix));
+  const tx = ix - i0;
+  const zc = THREE.MathUtils.clamp(z, RIM_Z0, RIM_Z1);
+  const iz = Math.floor((zc - RIM_Z0) / RIM_Z_STEP);
+  const i1 = Math.min(RIM_TABLE[0].length - 2, iz);
+  const tz = ((zc - RIM_Z0) / RIM_Z_STEP) - i1;
+  const a = RIM_TABLE[i0][i1], b = RIM_TABLE[i0][i1 + 1];
+  const c = RIM_TABLE[i0 + 1][i1], d = RIM_TABLE[i0 + 1][i1 + 1];
+  return (a * (1 - tz) + b * tz) * (1 - tx) + (c * (1 - tz) + d * tz) * tx;
+}
+
+/**
+ * 下颌：吻部底缘下方的一层**薄唇壳**。
+ *
+ * 下颌几何在这几轮里被反复推翻，结论很清楚：
+ *   1) 早期把它吊得太深（离口线 0.24），侧面看是一块挂在下巴下的板；
+ *   2) 拿它和上颌的等距面求交 → 整个藏进吻部轮廓里，嘴消失；
+ *   3) 做成平面/楔形 → 两侧必然翘到空处，近景里是一块悬空的板。
+ *
+ * 唯一不会伸到轮廓外的做法是**贴着颅骨表面走的一层壳**：
+ * 在每个点取"颅骨表面法向向下 0.004~0.030"的薄层，宽度限制在唇缘以内。
+ * 于是它从任何角度看都只是底缘下方多出的一道边——那就是下唇。
+ * 口缝的暗色由颅骨顶点色负责（见 sculpted-skull 的 tint）。
+ */
+const JAW_PIVOT = { y: -0.45, z: 0.55 };
+const jawField: SculptField = (x, y, z) => {
+  const worldY = y + JAW_PIVOT.y;
+  const worldZ = z + JAW_PIVOT.z;
+  if (worldZ < 0.94 || worldZ > 2.02) return 1;
+  const p = mouthProfileAt(worldZ);
+  // 只在唇缘以内、并且再收 8%：下唇是唇缘下方一道**细边**，
+  // 不能顺着颊面向外爬。
+  const span = Math.abs(x) - p.halfWidth * 0.92;
+  const d = dragonSkullField(x, worldY + 0.004, worldZ);
+  const shell = Math.max(-d, d - 0.026);
+  return Math.max(shell, span);
 };
+
 
 /** 眼球三轴：虹膜、瞳孔、角膜、眼睑全部共用这一套，保证它们长在同一颗球上。
  *  尺寸要填满颅骨的眼窝凹口（0.27×0.215×0.25），不能是小玻璃珠。 */
@@ -659,7 +783,6 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   });
   materials.push(nostrilDepth);
   const gum = material(palette.gum, 0.6, 0);
-  const tongueMat = material(palette.tongue, 0.55, 0);
   // 眼睛的虹膜/瞳孔/巩膜改走顶点色（球面纹理），这里只留眼睑与睫毛的哑光材质。
   const eyelash = material(completed ? '#1d4a3a' : '#2b1a0c', 0.6, 0.02);
   // 高光点：主点小而锐（光源反射），次点更小更暗（环境反射），第三点极暗（对侧补光）。
@@ -735,7 +858,12 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   /** 带螺旋棱/生长环的角、爪形管，返回 geometry 便于再刷色。 */
   const shaped = (name: string, pts: Point[], r: number, m: THREE.Material, parent: THREE.Object3D, segments: number, sides: number, options: ShapedTubeOptions) =>
     mesh(shapedTube(pts, r, segments, sides, options).geometry, m, name, parent);
-  const sculpt = (field: SculptField, min: Point, max: Point, resolution: number, name: string, parent: THREE.Object3D = head) => {
+  const sculpt = (
+    field: SculptField, min: Point, max: Point, resolution: number, name: string,
+    parent: THREE.Object3D = head,
+    /** 顶点色的后处理：口腔内部需要压成暗腔、唇线需要单独的边缘色。 */
+    tint?: (color: THREE.Color, x: number, y: number, z: number, worldY: number, worldZ: number) => void,
+  ) => {
     const geometry = sculptSurface(field, v(min), v(max), resolution);
     // Geometric pores and soft skin variation; no image cards or face textures.
     const pos = geometry.getAttribute('position');
@@ -748,6 +876,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
       pos.setXYZ(i, x + normals.getX(i) * amount, y + normals.getY(i) * amount, z + normals.getZ(i) * amount);
       const c = dragonSkinPigment(completed, x, y, z);
       c.multiplyScalar(0.94 + grain * 0.035 + 0.05 * Math.sin(x * 9 + y * 5 + z * 12));
+      if (tint) {
+        const world = new THREE.Vector3(x, y, z).applyMatrix4(parent.matrixWorld);
+        tint(c, x, y, z, world.y, world.z);
+      }
       colors.push(c.r, c.g, c.b);
     }
     geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
@@ -757,7 +889,23 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     materials.push(mat);
     return mesh(geometry, mat, name, parent);
   };
-  sculpt(dragonSkullField, [-1.2, -0.5, -1.1], [1.2, 1.8, 2.16], 72, 'sculpted-skull');
+  sculpt(dragonSkullField, [-1.2, -0.5, -1.1], [1.2, 1.8, 2.16], 72, 'sculpted-skull', head, (c, x, y, z) => {
+    // 口缝：龙骨架上不需要额外几何体来表达"闭着嘴"——把上颌唇缘那条带
+    // 直接压成暗色。从侧面/低角度看是贴着唇缘的一道缝；
+    // 从正面看（吻端几乎垂直的正面），这道缝要往上带够高（0.10），
+    // 否则正面只剩一片光滑的吻部、读不出嘴。
+    if (z < 0.96 || z > 2.02 || Math.abs(x) > 0.55) return;
+    const p = mouthProfileAt(z);
+    const rim = skullRimAt(x, z);
+    const dy = y - rim;
+    // 缝的可见高度沿 z 变化：口角处贴边（0.02），吻端抬起（0.10）
+    const band = 0.02 + 0.085 * THREE.MathUtils.smoothstep(z, 1.2, 1.95);
+    if (dy < -0.02 || dy > band) return;
+    const inHalf = THREE.MathUtils.smoothstep(p.halfWidth * 1.2, p.halfWidth * 0.85, Math.abs(x));
+    if (inHalf <= 0) return;
+    const near = THREE.MathUtils.smoothstep(dy / band, 1.0, 0.0);
+    c.lerp(new THREE.Color(palette.oral), near * inHalf * 0.95);
+  });
 
   // A curved muscular neck: it stays attached while the head subtly breathes.
   const neckCurve = new THREE.CatmullRomCurve3([v([0.32, 4.6, -0.72]), v([-0.17, 2.65, -0.83]), v([0.16, 1.65, -0.73]), v([0, 0.4, -0.42])]);
@@ -1165,68 +1313,50 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   }
   head.add(pores);
 
-  // Jaw is a separate volumetric sculpture, hinged at the skull, with a deep mouth.
-  // 口腔不能是一颗 0.53×0.27×0.96 的实心黑色球：它的上半截会从唇缘之间
-  // 鼓出来，近景里就是一张塞满墨汁的嘴。现在压扁并后收，只作为齿列之间的暗底。
-  ellipsoid('mouth-cavity', [0, -0.44, 0.72], [0.42, 0.16, 0.78], oral);
+  // 下唇：一层贴着颅骨底缘的薄壳（见 jawField），只露唇缘下方一道边。
+  // 口缝的暗色由颅骨顶点色负责（见 sculpted-skull 的 tint），
+  // 所以这里不再有独立的口腔块、下颌阴影板或舌头——它们都会伸出轮廓。
+  // 采样盒用局部坐标：世界 y ≈ -0.47~-0.20（口线下方），换算后局部 y ≈ 0~0.25
   const jaw = new THREE.Group();
   jaw.name = 'breathing-jaw';
-  jaw.position.set(0, -0.45, 0);
+  jaw.position.set(0, JAW_PIVOT.y, JAW_PIVOT.z);
   head.add(jaw);
-  // 采样盒向后收一点、向下拉一点：下颌前端要够到 z≈1.95（吻端下方）
-  sculpt(jawField, [-0.8, -0.62, -0.35], [0.8, 0.5, 1.98], 52, 'lower-jaw', jaw);
-  // 下巴尖：一个向下前探的骨节，把"肉球"收成"尖"
-  ellipsoid('chin-beak', [0, -0.33, 1.9], [0.15, 0.055, 0.08], skin, jaw);
-  // 舌头：旧版 0.33×0.09×0.7 的粉色椭球几乎堵满口裂，正面看是一块粉肉。
-  // 现在缩小、后移、压暗：舌头只在齿列之间露一条，不再是嘴里的主角。
-  ellipsoid('tongue', [0, 0.06, 0.86], [0.2, 0.04, 0.46], tongueMat, jaw);
-  // 下颌底面的阴影带：不靠灯光，直接一块深色几何把它压下去，
-  // 否则下颌在强主光下是一块发白的"肉垫"，读作猪嘴。
-  // 但它不能是一颗鼓出来的深色胶囊：旧版 0.4×0.075×0.86 的球体
-  // 在下巴下方鼓成一条完整的圆筒（近景里就是一根木头色的横杠）。
-  // 现在压到 0.34×0.05×0.72，并整体后移进下颌，只露出贴骨的一层暗面。
-  const jawShade = new THREE.Mesh(
-    new THREE.SphereGeometry(1, 20, 12),
-    new THREE.MeshStandardMaterial({ color: palette.dark, roughness: 0.92, metalness: 0 })
-  );
-  jawShade.name = 'jaw-under-shadow';
-  jawShade.position.set(0, -0.3, 1.02);
-  jawShade.scale.set(0.34, 0.045, 0.72);
-  jaw.add(jawShade);
-  strand('tongue-groove', [[0, 0.08, 0.5], [0, 0.08, 1.1], [0, 0.055, 1.62]], 0.009, gum, jaw);
-  // 上唇：旧版是一条 0.06 粗、横贯吻端的等截面圆管，正面看就是一根
-  // "木头色的横杠"压在嘴上面。龙的唇缘不是管，而是**贴在吻部折线上的一道薄边**：
-  // 沿吻端（z≈1.99）绕颊侧向后收，半径收到 0.028，并从唇口内侧起笔，
-  // 上缘埋进吻部皮肤，只露出下缘的一道唇线。
+  sculpt(jawField, [-0.42, -0.03, 0.38], [0.42, 0.26, 1.48], 64, 'lower-jaw', jaw, c => {
+    // 整圈下唇统一压成唇色（比侧腹暗一档），读成"唇"而不是另一块皮肤。
+    c.lerp(new THREE.Color(palette.flank).multiplyScalar(0.78), 0.62);
+  });
   for (const s of [-1, 1]) {
-    // 上唇：旧版是一条 0.06 粗、横贯吻端的等截面圆管，正面看就是一根
-    // "木头色的横杠"压在嘴上面。龙的唇缘不是管，而是**贴在吻部折线上的一道薄边**：
-    // 沿吻端（z≈1.99）绕颊侧向后收，半径收到 0.02，从唇口内侧起笔，
-    // 上缘埋进吻部皮肤，只露出下缘的一道唇线。
-    // 上牙龈：藏在唇缘内侧的黏膜带（不露在唇外），只负责齿列背后的暗底。
-    strand('upper-gum', [[s * 0.3, -0.2, 1.82], [s * 0.43, -0.24, 1.4], [s * 0.45, -0.22, 0.7], [s * 0.44, -0.16, 0.2]], 0.045, gum, head, 40, 10);
-    const lipPts: Point[] = [
-      [s * 0.02, -0.19, 1.985], [s * 0.24, -0.215, 1.93], [s * 0.4, -0.235, 1.82],
-      [s * 0.5, -0.245, 1.62], [s * 0.55, -0.245, 1.4], [s * 0.56, -0.23, 1.1],
-    ];
-    const lip = strand('upper-lip', lipPts, 0.02, accent, head, 40, 8);
-    // 唇缘压暗：唇线是嘴的暗边，不是一条亮塑料
-    const lipColor = new THREE.Color(palette.flank).multiplyScalar(0.78);
-    paintTubeGradient(lip.geometry, 40, 10, lipColor, lipColor, lipColor.clone().multiplyScalar(1.08), 0.1);
-    // 下唇：沿下颌上缘的一道窄边，与上唇在嘴角处相接
-    const lowerLip = strand('lower-lip', [
-      [s * 0.04, -0.08, 1.76], [s * 0.3, -0.085, 1.68], [s * 0.42, -0.09, 1.4], [s * 0.45, -0.09, 1.05],
-    ], 0.02, accent, jaw, 40, 8);
-    paintTubeGradient(lowerLip.geometry, 40, 10, lipColor, lipColor, lipColor.clone().multiplyScalar(1.06), 0.1);
-    // 下牙龈：藏在下颌内侧的黏膜带
-    strand('lower-gum', [[s * 0.26, -0.05, 1.78], [s * 0.38, 0.0, 1.25], [s * 0.42, 0.05, 0.4]], 0.04, gum, jaw, 40, 10);
-    for (let i = 0; i < 9; i++) {
-      const z = 1.71 - i * 0.17;
-      const x = s * (0.38 + Math.sin(i / 8 * Math.PI) * 0.08);
-      const length = i === 1 ? 0.38 : 0.15 + 0.06 * Math.sin(i * 2.3);
-      strand(`upper-tooth-${s}-${i}`, [[x, -0.22, z], [x * 0.96, -0.22 - length * 0.65, z + 0.02], [x * 0.9, -0.22 - length, z - 0.045]], i === 1 ? 0.067 : 0.04, tooth, head, 18, 9);
-      strand(`lower-tooth-${s}-${i}`, [[x, -0.02, z], [x * 0.95, 0.08, z], [x * 0.9, 0.17, z - 0.03]], 0.032, tooth, jaw, 18, 8);
+    // 口缝线：沿颅骨唇缘的一根细管，从口角一直走到吻端并跨过中线。
+    // 顶点色只在侧视时读得出来；正面看吻端是一颗圆球，缝被挤在轮廓边缘。
+    // 所以在唇缘上再叠一条**细的**几何线（半径 0.011，半埋进骨面），
+    // 正面、侧面、低角度都能看到一道连续的嘴线。
+    const seamPts: Point[] = [];
+    for (let zz = 1.98; zz >= 0.98; zz -= 0.06) {
+      const p = mouthProfileAt(zz);
+      // 缝线在唇缘内侧一点：贴着唇线，不在颊上
+      const x = Math.min(p.halfWidth, 0.34) * 0.97;
+      seamPts.push([s * x, skullRimAt(x, zz) + 0.006, zz]);
     }
+    strand('mouth-seam', seamPts, 0.011, crease, head, 48, 6);
+    // 闭着嘴的龙，嘴里只需要露出**两颗獠牙**：从上颌口角处向下探出唇外的一截，
+    // 这是中国龙最有辨识度的表情。旧版两侧各 9 颗小牙 + 9 颗下牙 + 上牙龈 +
+    // 下牙龈排成两列，从侧面看就是"嘴缝里露出一排白珠子"，反而读不懂。
+    const p = mouthProfileAt(1.14);
+    const x = s * (p.halfWidth * 1.04);
+    strand('upper-canine', [
+      [x * 0.92, p.bottom + 0.02, 1.14],
+      [x * 1.0, p.bottom - 0.05, 1.1],
+      [x * 0.94, p.bottom - 0.115, 1.06],
+    ], 0.026, tooth, head, 16, 8);
+    // 獠牙根部的一圈浅龈色，让它从唇缘里"长出来"而不是贴上去
+    ellipsoid('canine-root', [x * 0.92, p.bottom + 0.006, 1.14], [0.028, 0.012, 0.024], gum);
+    // 吻端的两颗小门齿：只露一丁点尖端，藏在唇缝里
+    const mi = mouthProfileAt(1.86);
+    strand('incisor', [
+      [s * mi.halfWidth * 0.55, mi.bottom - 0.004, 1.86],
+      [s * mi.halfWidth * 0.5, mi.bottom - 0.018, 1.86],
+      [s * mi.halfWidth * 0.46, mi.bottom - 0.03, 1.855],
+    ], 0.009, tooth, head, 10, 6);
   }
 
   // Thousands of true overlapping scales follow the SDF's normals around the skull.

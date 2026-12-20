@@ -121,8 +121,10 @@ export const dragonSkullField: SculptField = (x, y, z) => {
     // 眼窝：在眶突里面挖一只浅碗（洞口 0.25×0.215、挖到 z≈0.42），
     // 眶缘保留约 0.2 的厚度，眼球落在碗内，不会被眶缘切成多边形。
     d = Math.max(d, -e(side * 0.65, 0.71, -0.02, 0.25, 0.215, 0.25));
-    // 鼻孔：斜向的窄缝，沿鼻梁方向拉长，不是圆洞
-    d = Math.max(d, -e(side * 0.33, 0.2, 1.9, 0.12, 0.095, 0.24));
+    // 鼻孔：斜向的窄缝，沿鼻梁方向拉长，不是圆洞。
+    // 旧版 (0.12, 0.095, 0.24) 在吻部开了一道太大的豁口，侧视里读成
+    // "被挖掉一角"；收到 (0.085, 0.06, 0.19) 后是一条贴鼻梁的细缝。
+    d = Math.max(d, -e(side * 0.32, 0.21, 1.9, 0.085, 0.06, 0.19));
   }
   return d;
 };
@@ -242,17 +244,34 @@ export function skullRimAt(x: number, z: number) {
  * 口缝的暗色由颅骨顶点色负责（见 sculpted-skull 的 tint）。
  */
 const JAW_PIVOT = { y: -0.45, z: 0.55 };
+/**
+ * 下唇：沿口线走的一根**圆润唇脊**。
+ *
+ * 薄壳版本在低角度会露出内表面（读成大张的暗腔）、下缘还是锯齿状；
+ * 圆脊版本自己就是有厚度的下唇，任何角度都不会露出内表面。
+ * 唯一要守住的是"贴住"：唇脊的中心必须落在唇缘上（顶面顶住口缝，
+ * 其余部分向下鼓起），并且两端收细。
+ */
 const jawField: SculptField = (x, y, z) => {
   const worldY = y + JAW_PIVOT.y;
   const worldZ = z + JAW_PIVOT.z;
-  if (worldZ < 0.94 || worldZ > 2.02) return 1;
+  if (worldZ < 0.95 || worldZ > 1.99) return 1;
   const p = mouthProfileAt(worldZ);
-  // 只在唇缘以内、并且再收 8%：下唇是唇缘下方一道**细边**，
-  // 不能顺着颊面向外爬。
-  const span = Math.abs(x) - p.halfWidth * 0.92;
-  const d = dragonSkullField(x, worldY + 0.004, worldZ);
-  const shell = Math.max(-d, d - 0.026);
-  return Math.max(shell, span);
+  if (Math.abs(x) > p.halfWidth * 1.0) return 1;
+  // 唇脊半径：中段最厚、两端收细
+  const t = Math.abs(worldZ - 1.47) / 0.53;
+  const radius = Math.max(0.016, 0.05 - 0.03 * Math.pow(t, 2.4));
+  // 中心贴着唇缘（略向上顶进骨面 0.012），于是顶面就是口缝，
+  // 下面半个球向下鼓成下唇。
+  const centerY = p.bottom + 0.012;
+  // 横向：唇脊在唇缘宽度内做一根扁长的脊，两侧各收一点
+  const half = p.halfWidth * 0.86;
+  const qx = Math.abs(x) - half;
+  // 截面是"上平下圆"的半个椭圆：qx 方向用 half、qy 方向用 radius，
+  // 并且只保留下半（qy < 0），上半截被口缝平面切掉。
+  const body = ellipsoidDistance(x, worldY, worldZ, 0, centerY, worldZ, Math.max(0.02, half), radius * 1.4, 0.07);
+  const flatTop = worldY - centerY;
+  return Math.max(body, Math.max(flatTop, qx));
 };
 
 
@@ -1298,7 +1317,8 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     // 鼻孔：**斜缝**而不是圆洞。两个圆洞是猪、圆洞正面看还像鼻环；
     // 龙的鼻孔是向斜上方开的窄缝，外侧有翻起的鼻翼边。
     // 内壁要暗且缩进骨面里：亮色椭圆坑在金色吻部上会读成另一对小眼睛。
-    const nostril = ellipsoid('nostril-depth', [s * 0.345, 0.2, 1.805], [0.05, 0.017, 0.06], nostrilDepth);
+    // 内壁暗面跟着收小的鼻孔走：比洞口再小一档，贴在缝底。
+    const nostril = ellipsoid('nostril-depth', [s * 0.325, 0.212, 1.815], [0.036, 0.012, 0.05], nostrilDepth);
     nostril.rotation.z = s * 0.72;
     nostril.rotation.x = -0.45;
     // 鼻翼边：与皮肤同色的窄褶，只在洞沿外翻一圈，不highlight成"眼圈"
@@ -1337,9 +1357,9 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
   jaw.name = 'breathing-jaw';
   jaw.position.set(0, JAW_PIVOT.y, JAW_PIVOT.z);
   head.add(jaw);
-  sculpt(jawField, [-0.42, -0.03, 0.38], [0.42, 0.26, 1.48], 64, 'lower-jaw', jaw, c => {
-    // 整圈下唇统一压成唇色（比侧腹暗一档），读成"唇"而不是另一块皮肤。
-    c.lerp(new THREE.Color(palette.flank).multiplyScalar(0.78), 0.62);
+  sculpt(jawField, [-0.42, -0.03, 0.39], [0.42, 0.27, 1.47], 64, 'lower-lip', jaw, c => {
+    // 唇色：比侧腹暗一档、略偏红，读成"唇"而不是另一块皮肤。
+    c.lerp(new THREE.Color(palette.flank).multiplyScalar(0.76), 0.7);
   });
   for (const s of [-1, 1]) {
     // 口缝线：沿颅骨唇缘的一根细管，从口角一直走到吻端并跨过中线。
@@ -1395,7 +1415,10 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     // 眼眶避让区要跟着眼球走：旧版判据是 y≈0.65 且 z>0.4，而眼球中心现在在
     // (0.66, 0.7, 0.18)、睑皮覆盖到 z≈0.6——旧判据既漏掉眼眶下缘，
     // 又把鳞片放进眼眶里，近景里几片鳞直接盖在虹膜上。
-    if ((Math.abs(p.x) > 0.4 && Math.abs(p.x) < 0.95 && Math.abs(p.y - 0.69) < 0.32 && p.z > 0.1) || (p.z > 1.58) || p.y < -0.15) return;
+    // 吻端一直铺到 z≈1.78：旧版在 1.58 就停，侧视时吻部后半段是一大片
+    // 没有鳞的光皮，和后面的鳞区之间有一条明显的分界线。
+    // 再往前的鼻端（z>1.78）留给鼻孔与唇板，保持无鳞。
+    if ((Math.abs(p.x) > 0.4 && Math.abs(p.x) < 0.95 && Math.abs(p.y - 0.69) < 0.32 && p.z > 0.1) || (p.z > 1.78) || p.y < -0.15) return;
     const normal = fieldNormal(dragonSkullField, p);
     dummy.position.copy(p).addScaledVector(normal, 0.003);
     dummy.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), normal);
@@ -1418,6 +1441,13 @@ export function createChineseDragonModel(completed: boolean, options: { includeN
     const y = -0.07 + row * 0.078;
     const z = -0.75 + col * 0.11 + (row % 2) * 0.055;
     addScale(new THREE.Vector3(s * 2, y, z), new THREE.Vector3(-s, 0, 0), 0.054, row * 47 + col);
+  }
+  // 吻端补一层前向鳞（从 z=3 向 -z 打到骨面）：只覆盖 z 1.30~1.78 这一段，
+  // 让侧视的吻部与后侧的鳞区连成一整片。
+  for (let row = 0; row < 10; row++) for (let col = 0; col < 19; col++) {
+    const x = -0.76 + col * 0.084 + (row % 2) * 0.042;
+    const y = -0.06 + row * 0.072;
+    addScale(new THREE.Vector3(x, y, 3), new THREE.Vector3(0, 0, -1), 0.05 + row * 0.0006, 9000 + row * 19 + col);
   }
   const scales = new THREE.InstancedMesh(scaleGeo, scaleMat, transforms.length);
   scales.name = 'anatomical-scales';

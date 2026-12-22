@@ -19,6 +19,37 @@ export const ellipsoidDistance = (
   return k0 * (k0 - 1) / k1;
 };
 
+/**
+ * Rounded box (superellipsoid-like) distance: a controllable slab with flat
+ * faces and a rounded corner radius. Ellipsoid stacking only ever produces
+ * bulbous blobs; a dragon muzzle needs a *wedge* — flat bridge, flat sides,
+ * a wide flat upper lip. `radius` must not exceed the smallest half-extent.
+ */
+export const roundBoxDistance = (
+  x: number, y: number, z: number,
+  cx: number, cy: number, cz: number,
+  hx: number, hy: number, hz: number, radius: number
+) => {
+  const r = Math.min(radius, hx * 0.99, hy * 0.99, hz * 0.99);
+  const qx = Math.abs(x - cx) - (hx - r);
+  const qy = Math.abs(y - cy) - (hy - r);
+  const qz = Math.abs(z - cz) - (hz - r);
+  const ox = Math.max(qx, 0), oy = Math.max(qy, 0), oz = Math.max(qz, 0);
+  return Math.hypot(ox, oy, oz) + Math.min(Math.max(qx, qy, qz), 0) - r;
+};
+
+/** Rounded subtraction: b is carved out of a with a soft seam. */
+export const smoothSubtract = (a: number, b: number, radius: number) => {
+  const h = Math.max(0, Math.min(1, 0.5 - 0.5 * (a + b) / radius));
+  return a * (1 - h) + (a + b) * h + h * h * radius;
+};
+
+/** Intersection of two distances, with a rounded seam. */
+export const smoothIntersect = (a: number, b: number, radius: number) => {
+  const h = Math.max(radius - Math.abs(a - b), 0) / radius;
+  return Math.max(a, b) + h * h * radius * 0.25;
+};
+
 export function fieldNormal(field: SculptField, p: THREE.Vector3) {
   const e = 0.001;
   return new THREE.Vector3(
@@ -51,7 +82,10 @@ export function sculptSurface(field: SculptField, min: THREE.Vector3, max: THREE
     const key = a < b ? `${a}:${b}` : `${b}:${a}`;
     const existing = edges.get(key);
     if (existing !== undefined) return existing;
-    const t = values[a] / (values[a] - values[b]);
+    // 两个顶点都恰好落在等值面上（value 都为 0）时，t = 0/0 会产生 NaN 顶点。
+    // 这在细小凹口（眼窝、鼻孔）的高分辨率采样里会真实发生，必须兜底。
+    const denom = values[a] - values[b];
+    const t = Math.abs(denom) < 1e-12 ? 0.5 : values[a] / denom;
     const p = point(a).lerp(point(b), t);
     const n = fieldNormal(field, p);
     const id = positions.length / 3;

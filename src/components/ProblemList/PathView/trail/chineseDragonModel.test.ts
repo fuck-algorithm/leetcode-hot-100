@@ -18,11 +18,15 @@ describe('authored Chinese dragon head', () => {
     const skull = model.root.getObjectByName('sculpted-skull') as THREE.Mesh;
     skull.geometry.computeBoundingBox();
     const extent = skull.geometry.boundingBox!.getSize(new THREE.Vector3());
-    expect(extent.x).toBeGreaterThan(1.6);
-    expect(extent.z).toBeGreaterThan(2.5);
+    expect(extent.x).toBeGreaterThan(1.4);
+    // 头长宽比必须接近 1.1~1.4：旧版 2.1 的细长头正是"鲸鱼/马脸"的来源，
+    // 这里锁住"短而宽"的骨相，防止再退回长吻。
+    expect(extent.z).toBeGreaterThan(1.9);
+    expect(extent.z / extent.x).toBeLessThan(1.5);
     expect(skull.geometry.getAttribute('position').count).toBeGreaterThan(10000);
     const scales = model.root.getObjectByName('anatomical-scales') as THREE.InstancedMesh;
-    expect(scales.count).toBeGreaterThan(700);
+    // 鳞只长在颅顶与颊侧：整脸铺鳞会让远看变成豹皮，数量必须收敛。
+    expect(scales.count).toBeGreaterThan(120);
     expect(model.root.getObjectByName('eye-far')).toBeDefined();
     expect(model.root.getObjectByName('corneal-shell')).toBeDefined();
     // Real volume: no 2D extrusion, no face texture, and no billboards.
